@@ -32,6 +32,26 @@ Everything lives in `C:\msys64`. Tools run from the **MSYS2 UCRT64** shell (Star
 
 **New or reinstalled machine:** `.\setup.ps1` installs MSYS2, the packages and the Python environment, then runs a quick check. It's safe to run again, and only installs what's missing. `.\setup.ps1 -Update` also upgrades every MSYS2 package. After an upgrade, rerun `.\hdl.ps1`: a newer GCC or Verilator can bring new problems like the `-Os` one below.
 
+## HDL Studio (the app)
+
+**Double-click `studio.cmd`** (or run `hdl studio`). A window opens with everything in one place:
+
+| Area | What it does |
+|---|---|
+| **Modules** (left) | Your designs. **+ New** creates a module that already works, in both languages, with a test. A dot shows the last result: green passed, red failed. |
+| **Editor** (middle) | Tabs for the SystemVerilog file, the VHDL file and the test, with syntax colours. **Ctrl+S** saves. |
+| **Run buttons** (top) | **▶ Run** (Ctrl+Enter) saves, then runs Check → Synthesize → Test, and stops at the first failure. Each step can also run on its own. **Waveform** runs the test and opens GTKWave. |
+| **Output** (bottom) | What the tools printed. Red `file:line` links jump to the line, and failing lines are marked in the editor. |
+| **AI assistant** (right) | Chat about your code. **Explain the error**, **Fix it (verified)** (the change is kept only if all three steps pass), **Translate** to the other language (verified the same way), and **Write code for me**. Complete files in a reply get a **Put in tab** button. |
+| **Errors** (top right) | Every failed step is saved automatically, and marked fixed when that step passes again. From here you can reopen an error, ask the AI about it, or **Copy for Claude Code** to fix it later. |
+| **AI settings** | Choose **Local AI** (free, private, runs on your GPU) or **Claude**, **OpenAI** or **Gemini**. Those three need an API key from the company's website and are billed by it. |
+
+Keep the black "HDL Studio server" window open while you use the app; closing it stops the app. The app only accepts connections from this PC.
+
+**Privacy:** with a cloud AI, the open module, its test and the last output are sent to that company whenever you use the assistant. Keys are stored in `%USERPROFILE%\.hdl-studio\settings.json`, outside the project, so they never reach GitHub. Instead of saving a key in the app, you can set the `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `GEMINI_API_KEY` environment variable.
+
+**Saved errors** are kept in the `errors/` folder (not uploaded to GitHub). Each one is a readable `.md` file with the tool output and the source at the time of the failure. To get help with one later, tell Claude Code: *"Fix the saved error in errors/<name>.md"*.
+
 ## Run
 
 Use `hdl <target>` from any terminal in this folder (`hdl.cmd`). `.\hdl.ps1` does the same thing, but only in PowerShell 7: on this PC, Windows PowerShell 5.1 blocks unsigned scripts (`AllSigned`), and `hdl.cmd` isn't affected by that.
@@ -76,9 +96,9 @@ Modules are synthesized with their HDL default parameters (e.g. FIFO DEPTH=16), 
 
 **Waveforms.** `wave` loads `tools/gtkwave_top.tcl`, which adds the top module's signals (clock and reset first), rejoins the buses that GHDL dumps as single bits, hides parameters, and zooms to fit.
 
-## Local AI (RTX 4080 SUPER)
+## AI from the command line
 
-Two AI commands run on a local model through [Ollama](https://ollama.com). Nothing leaves this PC.
+The same verified AI features work from the terminal. They use the provider chosen in HDL Studio's settings, local [Ollama](https://ollama.com) by default, or whatever `HDL_AI_PROVIDER` (`ollama`, `anthropic`, `openai`, `gemini`) and `HDL_AI_MODEL` specify.
 
 ```powershell
 hdl ai-status                      # Ollama running? model loaded? how much is on the GPU
@@ -141,7 +161,11 @@ cocotb/run.py            runner: python cocotb/run.py icarus|ghdl [modules] [--s
 cocotb/new_module.py     module scaffold
 tools/gtkwave_top.tcl    GTKWave startup script
 tools/synth.py           Yosys synthesis check
-tools/ai.py              local-AI fix / port (Ollama)
+tools/ai.py              AI fix / port, verified by the tools
+tools/llm.py             one interface to Ollama, Claude, OpenAI, Gemini
+studio/                  HDL Studio app (server.py + static/ page)
+studio.cmd               double-click to start HDL Studio
+errors/                  saved failures (local only)
 sv/tb_counter.sv         native SV testbench example (reference model, scoreboard, SVA)
 vhdl/tb_counter.vhd      native VHDL testbench example
 setup.ps1, requirements.txt   reinstall the toolchain

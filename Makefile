@@ -26,12 +26,13 @@ LANG  ?= sv
 SEED_ARG := $(if $(SEED),--seed $(SEED))
 
 .PHONY: all help lint sim-sv-icarus sim-sv-verilator sim-vhdl cocotb cocotb-sv cocotb-vhdl \
-        regress synth new ai-status ai-fix ai-port wave wave-sv wave-vhdl clean
+        regress synth new studio ai-status ai-fix ai-port wave wave-sv wave-vhdl clean
 
 all: lint synth sim-sv-icarus sim-sv-verilator sim-vhdl cocotb
 
 help:
 	@echo "Targets: hdl <target> [VAR=value ...]   (hdl.cmd works in any terminal; .\hdl.ps1 needs PowerShell 7)"
+	@echo "  studio         open HDL Studio (editor + run buttons + AI assistant)"
 	@echo "  all            lint + synth + counter native sims + every cocotb test (default)"
 	@echo "  lint           Verilator -Wall on all SV, GHDL syntax check on all VHDL"
 	@echo "  cocotb         all modules, SV (Icarus) then VHDL (GHDL)   [MODS= SEED=]"
@@ -41,7 +42,7 @@ help:
 	@echo "  regress        random-seed regression, both languages     [MODS= SEEDS=]"
 	@echo "  new            create a module skeleton (sv + vhdl + test) NAME=..."
 	@echo "  wave           GTKWave with top-level signals shown       MOD=... [LANG=vhdl]"
-	@echo "Local AI (Ollama, $(AI_MODEL_NOTE)):"
+	@echo "AI ($(AI_MODEL_NOTE)):"
 	@echo "  ai-status      check Ollama and the model"
 	@echo "  ai-fix         diagnose + fix a failing module, kept only if checks pass  MOD=... [LANG=]"
 	@echo "  ai-port        translate to the other language, verified by the shared test  MOD=... TO=vhdl|sv [FORCE=1]"
@@ -85,7 +86,7 @@ regress:
 	$(PY) cocotb/run.py ghdl $(MODS) --seeds $(SEEDS)
 
 # ---- local AI (tools/ai.py). LANG is passed only when given on the command line.
-AI_MODEL_NOTE := $(or $(HDL_AI_MODEL),qwen3.6:latest)
+AI_MODEL_NOTE := provider set in HDL Studio settings or HDL_AI_PROVIDER
 AI_LANG  = $(if $(filter command line environment,$(origin LANG)),--lang $(LANG))
 AI_FLAGS = $(if $(THINK),--think) $(if $(ATTEMPTS),--attempts $(ATTEMPTS))  # THINK=1: slower reasoning mode
 AI_NEED_MOD = @test -n "$(MOD)" || { echo "usage: make $@ MOD=<module>"; exit 2; }
@@ -102,6 +103,9 @@ ai-port:
 	@test -n "$(TO)" || { echo "usage: make ai-port MOD=<module> TO=vhdl|sv [FORCE=1]"; exit 2; }
 	$(PY) tools/ai.py port $(MOD) --to $(TO) $(if $(FORCE),--force) $(AI_FLAGS)
 
+
+studio:
+	$(PY) studio/server.py
 
 new:
 	@test -n "$(NAME)" || { echo "usage: make new NAME=my_block"; exit 2; }

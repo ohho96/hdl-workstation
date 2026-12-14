@@ -6,3 +6,4 @@ results.xml
 *.fst
 *.ghw
 *.cf
+errors/

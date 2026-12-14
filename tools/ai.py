@@ -1,4 +1,4 @@
-"""Local-AI helpers for the HDL workstation (Ollama on this PC; nothing leaves the machine).
+"""AI helpers for the HDL workstation: local Ollama by default, or Claude / OpenAI / Gemini.
 
     python tools/ai.py status                       # is Ollama up, which model, GPU use
     python tools/ai.py fix uart_rx [--lang sv]      # diagnose + fix a failing module
@@ -13,8 +13,9 @@ gave confident but wrong free-form explanations and reviews:
         cocotb test and a flip-flop count comparison, feeding failures back (3 attempts).
 The diagnosis text printed by 'fix' is only trustworthy when the fix verified.
 
-Settings (environment): HDL_AI_MODEL (default qwen3.6:latest), OLLAMA_HOST
-(default http://127.0.0.1:11434), HDL_AI_CTX (context tokens, default 32768).
+Which AI: set in HDL Studio > Settings, or HDL_AI_PROVIDER (ollama|anthropic|openai|gemini) and
+HDL_AI_MODEL; see tools/llm.py. With Ollama nothing leaves this PC; a cloud provider receives the
+module source and tool output.
 """
 
 import argparse
@@ -26,16 +27,15 @@ import shutil
 import subprocess
 import sys
 import time
-import urllib.error
 import urllib.request
 from pathlib import Path
 
+import llm
+
 ROOT = Path(__file__).resolve().parent.parent
 AI_DIR = ROOT / "build" / "ai"
-MODEL = os.environ.get("HDL_AI_MODEL", "qwen3.6:latest")
-HOST = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
-CTX = int(os.environ.get("HDL_AI_CTX", "32768"))
-THINK_CAP = 8000  # reasoning can otherwise run until the context is full
+PROVIDER, MODEL = llm.current()
+THINK_CAP = llm.THINK_CAP
 LANG = {
     "sv": {"dir": "sv", "ext": ".sv", "sim": "icarus", "name": "SystemVerilog", "fence": "systemverilog"},
     "vhdl": {"dir": "vhdl", "ext": ".vhd", "sim": "ghdl", "name": "VHDL-2008", "fence": "vhdl"},
@@ -58,62 +58,33 @@ cause a failure. Verilator lint and Yosys synthesis are strict: if they passed, 
 are fine."""
 
 
-# ---------------------------------------------------------------- Ollama
-
-def ollama(path: str, body: dict | None = None, timeout: float = 10):
-    data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(HOST + path, data=data, headers={"Content-Type": "application/json"})
-    return urllib.request.urlopen(req, timeout=timeout)
-
+# ---------------------------------------------------------------- model access (tools/llm.py)
 
 def require_model() -> None:
     try:
-        with ollama("/api/tags") as r:
-            names = [m["name"] for m in json.load(r)["models"]]
-    except (urllib.error.URLError, OSError):
-        sys.exit(f"Ollama is not reachable at {HOST}. Start the Ollama app (Start menu) or run: ollama serve")
-    if MODEL not in names:
-        sys.exit(f"Model {MODEL} is not installed (have: {', '.join(names) or 'none'}).\n"
-                 f"Install it with: ollama pull {MODEL}   or choose one with HDL_AI_MODEL=<name>")
+        llm.check(PROVIDER, MODEL)
+    except llm.LLMError as exc:
+        sys.exit(str(exc))
 
 
 def chat(messages: list[dict], fmt: dict | None = None, think: bool = False, show: bool = True) -> str:
-    """Stream a chat reply. Plain text is echoed live; JSON replies show a progress counter."""
-    body = {"model": MODEL, "messages": messages, "stream": True, "think": think, "keep_alive": "30m",
-            "options": {"num_ctx": CTX, "temperature": 0.2}}
-    if think:
-        body["options"]["num_predict"] = THINK_CAP + 6000  # reasoning + answer
-    if fmt:
-        body["format"] = fmt
-    parts, tokens, t0 = [], 0, time.time()
-    print(f"[{MODEL}] thinking..." if think else f"[{MODEL}] working...", flush=True)
-    with ollama("/api/chat", body, timeout=1800) as r:
-        for raw in r:
-            msg = json.loads(raw)
-            if "error" in msg:
-                raise RuntimeError(f"Ollama: {msg['error']}")
-            if msg.get("message", {}).get("thinking"):
-                tokens += 1
-                if tokens % 500 == 0:
-                    print(f"\r  reasoning... {tokens} tokens", end="", flush=True)
-            piece = msg.get("message", {}).get("content", "")
-            if piece:
-                if tokens and not parts and show and not fmt:
-                    print()  # end the reasoning progress line
-                parts.append(piece)
-                tokens += 1
-                if show and not fmt:
-                    print(piece, end="", flush=True)
-                elif tokens % 50 == 0:
-                    print(f"\r  {tokens} tokens...", end="", flush=True)
-            if msg.get("done"):
-                if msg.get("done_reason") == "length" and not parts:
-                    raise RuntimeError("the model used its whole token budget reasoning without answering; "
-                                       "run again without --think/THINK=1")
-                gen = msg.get("eval_count", 0) / max(msg.get("eval_duration", 1) / 1e9, 1e-9)
-                print(f"\n[{msg.get('prompt_eval_count', 0)} prompt + {msg.get('eval_count', 0)} reply tokens, "
-                      f"{gen:.0f} tok/s, {time.time() - t0:.0f}s]", flush=True)
-    return "".join(parts)
+    """Stream a chat reply. Plain text is echoed live; JSON replies show a progress counter.
+    With fmt, the returned string is the reply's JSON object."""
+    print(f"[{llm.label(PROVIDER)} - {MODEL}] {'thinking' if think else 'working'}...", flush=True)
+    live = show and not fmt
+
+    def on_text(piece):
+        if live:
+            print(piece, end="", flush=True)
+
+    try:
+        text, st = llm.stream(PROVIDER, MODEL, messages, json_schema=fmt, think=think, on_text=on_text,
+                              on_progress=lambda n: print(f"\r  {n} tokens...", end="", flush=True))
+    except llm.LLMError as exc:
+        raise SystemExit(f"\nAI error: {exc}") from None
+    rate = st["out"] / max(st["seconds"], 1e-9)
+    print(f"\n[{st['in']} prompt + {st['out']} reply tokens, {rate:.0f} tok/s, {st['seconds']:.0f}s]", flush=True)
+    return llm.extract_json(text) if fmt else text
 
 
 # ---------------------------------------------------------------- running the real tools
@@ -363,11 +334,16 @@ def cmd_port(args) -> int:
 
 def cmd_status(args) -> int:
     require_model()
-    with ollama("/api/show", {"model": MODEL}) as r:
-        d = json.load(r)["details"]
-    print(f"Ollama {HOST}  model {MODEL} ({d.get('parameter_size')}, {d.get('quantization_level')})  context {CTX}")
-    with ollama("/api/ps") as r:
+    if PROVIDER != "ollama":
+        try:
+            n = len(llm.list_models(PROVIDER))
+        except llm.LLMError as exc:
+            sys.exit(str(exc))
+        print(f"{llm.label(PROVIDER)}: key OK ({n} models available), using {MODEL}")
+        return 0
+    with urllib.request.urlopen(llm.BASE["ollama"] + "/api/ps", timeout=10) as r:
         loaded = json.load(r).get("models", [])
+    print(f"Ollama {llm.BASE['ollama']}  model {MODEL}  context {llm.OLLAMA_CTX}")
     for m in loaded:
         print(f"  loaded: {m['name']}  {m['size'] / 1e9:.1f} GB total, {m['size_vram'] / 1e9:.1f} GB on GPU")
     if not loaded:

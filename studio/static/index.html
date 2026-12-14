@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="studio-token" content="__TOKEN__">
+<title>HDL Studio</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="logo" aria-hidden="true">&#9638;</span> HDL Studio</div>
+  <div class="module-title" id="moduleTitle">No module open</div>
+  <div class="actions">
+    <button id="btnRun" class="primary" title="Check, synthesize and test this module (Ctrl+Enter)">&#9654; Run</button>
+    <button id="btnCheck" title="Check the code for mistakes without running it">Check</button>
+    <button id="btnSynth" title="Turn the code into hardware and look for problems such as latches">Synthesize</button>
+    <button id="btnTest" title="Simulate the module and compare it with its test">Test</button>
+    <button id="btnWave" title="Run the test and open the waveform viewer (GTKWave)">Waveform</button>
+    <button id="btnStop" class="danger" hidden title="Stop the current run">Stop</button>
+  </div>
+  <div class="right">
+    <button id="btnErrors" class="ghost" title="Failures saved for later">Errors <span id="errCount" class="badge">0</span></button>
+    <button id="btnSettings" class="ghost" title="Choose the AI and enter API keys">&#9881; AI settings</button>
+  </div>
+</header>
+
+<main class="layout">
+  <aside class="sidebar">
+    <div class="side-head">
+      <span>Modules</span>
+      <button id="btnNew" class="small" title="Create a new module with a starter design and test">+ New</button>
+    </div>
+    <input id="filter" class="filter" placeholder="Filter modules" aria-label="Filter modules">
+    <ul id="moduleList" class="module-list"></ul>
+    <div class="side-help">
+      <b>How it works</b>
+      <ol>
+        <li>Pick a module, or <b>+ New</b>.</li>
+        <li>Edit the SystemVerilog, VHDL or test file.</li>
+        <li>Press <b>&#9654; Run</b>. Failures show in red: click a <u>file:line</u> to jump there.</li>
+        <li>Stuck? Ask the AI on the right, or keep the error for later in <b>Errors</b>.</li>
+      </ol>
+    </div>
+  </aside>
+
+  <section class="center">
+    <div class="tabs" role="tablist">
+      <button class="tab" data-tab="sv" role="tab">SystemVerilog</button>
+      <button class="tab" data-tab="vhdl" role="tab">VHDL</button>
+      <button class="tab" data-tab="test" role="tab">Test (Python)</button>
+      <span class="tab-spacer"></span>
+      <span id="saveState" class="save-state"></span>
+      <button id="btnSave" class="small" title="Save (Ctrl+S)">Save</button>
+    </div>
+    <div id="editor" class="editor">
+      <div id="gutter" class="gutter" aria-hidden="true"></div>
+      <div class="code-wrap">
+        <pre id="hl" class="hl" aria-hidden="true"></pre>
+        <textarea id="code" class="code" spellcheck="false" wrap="off" autocomplete="off" autocapitalize="off" aria-label="Code editor"></textarea>
+      </div>
+      <div id="emptyFile" class="empty-file" hidden></div>
+    </div>
+    <div class="output-panel">
+      <div class="output-head">
+        <span>Output</span>
+        <div id="stages" class="stages"></div>
+        <span class="tab-spacer"></span>
+        <button id="btnClear" class="small ghost">Clear</button>
+      </div>
+      <div id="output" class="output" tabindex="0"><div class="hint">Press <b>&#9654; Run</b> to check, synthesize and test the open module. Results appear here.</div></div>
+    </div>
+  </section>
+
+  <aside class="assistant">
+    <div class="side-head">
+      <span>AI assistant</span>
+      <span id="aiBadge" class="ai-badge" title="Change in AI settings"></span>
+    </div>
+    <div class="quick">
+      <button id="qExplain" class="small" title="Ask the AI to explain the last failure in plain words">Explain the error</button>
+      <button id="qFix" class="small" title="The AI edits the file; the change is kept only if Check, Synthesis and Test then pass">Fix it (verified)</button>
+      <button id="qPort" class="small" title="Translate this module into the other language; kept only if it passes the same test">Translate</button>
+      <button id="qWrite" class="small" title="Describe a circuit and get starter code">Write code for me</button>
+    </div>
+    <div id="chat" class="chat" aria-live="polite"></div>
+    <form id="chatForm" class="chat-form">
+      <label class="ctx"><input type="checkbox" id="ctxToggle" checked> Include the open module and last output</label>
+      <textarea id="chatInput" rows="3" placeholder="Ask anything, e.g. &quot;Why does my counter never reach 9?&quot;  (Enter to send, Shift+Enter for a new line)"></textarea>
+      <div class="chat-buttons">
+        <button type="button" id="btnChatClear" class="small ghost">New chat</button>
+        <button type="submit" id="btnSend" class="primary small">Send</button>
+      </div>
+    </form>
+  </aside>
+</main>
+
+<div id="modal" class="modal" hidden>
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-head"><h2 id="modalTitle"></h2><button id="modalClose" class="ghost" aria-label="Close">&#10005;</button></div>
+    <div id="modalBody" class="modal-body"></div>
+  </div>
+</div>
+<div id="toast" class="toast" hidden></div>
+<script src="/static/app.js"></script>
+</body>
+</html>
