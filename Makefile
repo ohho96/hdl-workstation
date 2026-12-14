@@ -1,4 +1,4 @@
-# Windows: run via hdl.cmd (MSYS2 UCRT64). macOS / Linux: run 'make <target>' (see setup-mac.sh).
+# Windows: run via hdl.cmd (MSYS2 UCRT64). macOS / Linux: run 'make <target>' (see setup-mac.sh / setup-ubuntu.sh).
 BUILD := build
 PY    := .venv/bin/python
 UNAME := $(shell uname -s 2>/dev/null)

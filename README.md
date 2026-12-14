@@ -62,6 +62,16 @@ Everything above also works on a Mac (Apple Silicon or Intel):
 
 From Terminal, use `make <target>` wherever this README says `hdl <target>` (for example `make cocotb MODS=uart_tx`). On a Mac, local AI needs [Ollama](https://ollama.com) and a model small enough for your Mac's memory. Otherwise choose Claude, OpenAI or Gemini in **AI settings**.
 
+## Ubuntu (Linux)
+
+Everything above also works on Ubuntu 24.04 or newer, and on Debian:
+
+1. Get the project: `git clone https://github.com/ohho96/hdl-workstation.git && cd hdl-workstation`
+2. Run `bash setup-ubuntu.sh`. It installs Verilator, Icarus, GHDL, Yosys, GTKWave and Python with `apt` (it asks for your password once), sets up the Python environment, runs a quick check, and adds **HDL Studio** to your app menu.
+3. Open **HDL Studio** from the app menu, or run `./studio.sh`. The app opens in its own window if Chrome, Chromium, Edge or Brave is installed. Otherwise it opens in a tab of your default browser.
+
+In a terminal, use `make <target>` wherever this README says `hdl <target>`. On **Ubuntu 22.04**, everything works except `make sim-sv-verilator`, because its Verilator (4.038) is too old for Verilator's own simulator. The setup script warns you about this. For the local AI on Linux, install [Ollama](https://ollama.com), which uses an NVIDIA GPU, or choose Claude, OpenAI or Gemini in **AI settings**.
+
 ## Run
 
 Use `hdl <target>` from any terminal in this folder (`hdl.cmd`). `.\hdl.ps1` does the same thing, but only in PowerShell 7: on this PC, Windows PowerShell 5.1 blocks unsigned scripts (`AllSigned`), and `hdl.cmd` isn't affected by that.

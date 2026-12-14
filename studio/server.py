@@ -561,12 +561,17 @@ def free_port(start: int) -> int:
 
 def open_window(url: str) -> None:
     """Open the app in its own browser window (no tabs or address bar); fall back to the default browser."""
-    candidates = ([r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-                   r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"] if WINDOWS else
-                  ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-                   "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
-                   "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"])
-    edge = [p for p in candidates if Path(p).exists()]
+    if WINDOWS:
+        candidates = [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                      r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"]
+    elif sys.platform == "darwin":
+        candidates = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                      "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+                      "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"]
+    else:  # Linux: any Chromium-based browser on PATH (Firefox has no app-window mode)
+        candidates = [shutil.which(b) or "" for b in ("google-chrome", "google-chrome-stable", "chromium",
+                                                      "chromium-browser", "microsoft-edge", "brave-browser")]
+    edge = [p for p in candidates if p and Path(p).exists()]
     if edge:
         subprocess.Popen([edge[0], f"--app={url}", "--window-size=1500,950"],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
