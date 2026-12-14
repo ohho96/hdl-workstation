@@ -1,0 +1,442 @@
+{
+  // Ctrl+Shift+B runs the default build task (lint). Ctrl+Shift+P > "Tasks: Run Task" for the rest.
+  // Problem matchers turn Verilator, Icarus, GHDL and cocotb (Python) errors into clickable
+  // entries in the Problems panel. Tasks call hdl.cmd, which works whatever the PowerShell
+// version or script policy (Windows PowerShell 5.1 here is AllSigned).
+  "version": "2.0.0",
+  "options": {
+    "cwd": "${workspaceFolder}"
+  },
+  "inputs": [
+    {
+      "id": "module",
+      "type": "pickString",
+      "description": "Module",
+      "options": [
+        "all",
+        "alu",
+        "counter",
+        "edge_detect",
+        "lfsr",
+        "sync_fifo",
+        "uart_rx",
+        "uart_tx"
+      ],
+      "default": "all"
+    },
+    {
+      "id": "moduleOne",
+      "type": "pickString",
+      "description": "Module",
+      "options": [
+        "alu",
+        "counter",
+        "edge_detect",
+        "lfsr",
+        "sync_fifo",
+        "uart_rx",
+        "uart_tx"
+      ]
+    },
+    {
+      "id": "newName",
+      "type": "promptString",
+      "description": "New module name (lowercase, e.g. pwm)"
+    },
+    {
+      "id": "seeds",
+      "type": "promptString",
+      "description": "Number of random seeds",
+      "default": "10"
+    },
+    {
+      "id": "toLang",
+      "type": "pickString",
+      "description": "Translate to",
+      "options": [
+        "vhdl",
+        "sv"
+      ],
+      "default": "vhdl"
+    }
+  ],
+  "tasks": [
+    {
+      "label": "HDL: lint",
+      "type": "shell",
+      "command": "./hdl.cmd lint",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": [
+        {
+          "owner": "verilator",
+          "source": "verilator",
+          "fileLocation": [
+            "autoDetect",
+            "${workspaceFolder}"
+          ],
+          "pattern": {
+            "regexp": "^%(Warning|Error)(?:-[A-Z0-9_]+)?: ((?:[A-Za-z]:)?[^:]+):(\\d+):(\\d+): (.*)$",
+            "severity": 1,
+            "file": 2,
+            "line": 3,
+            "column": 4,
+            "message": 5
+          }
+        },
+        {
+          "owner": "ghdl",
+          "source": "ghdl",
+          "fileLocation": [
+            "autoDetect",
+            "${workspaceFolder}"
+          ],
+          "pattern": {
+            "regexp": "^((?:[A-Za-z]:)?[^:\\s]+\\.vhdl?):(\\d+):(\\d+):(?:(warning|error|note):)?\\s*([^@].*)$",
+            "file": 1,
+            "line": 2,
+            "column": 3,
+            "severity": 4,
+            "message": 5
+          }
+        }
+      ]
+    },
+    {
+      "label": "HDL: synthesis check",
+      "type": "shell",
+      "command": "./hdl.cmd synth MODS=${input:module}",
+      "group": "build",
+      "problemMatcher": [
+        {
+          "owner": "yosys",
+          "source": "yosys",
+          "fileLocation": [
+            "autoDetect",
+            "${workspaceFolder}"
+          ],
+          "pattern": {
+            "regexp": "^\\s*FAIL\\s+\\S+\\s+\\S+\\s+.*?((?:[A-Za-z]:)?[^\\s:]+\\.s?v):(\\d+): ERROR: (.*)$",
+            "file": 1,
+            "line": 2,
+            "message": 3
+          }
+        },
+        {
+          "owner": "ghdl-synth",
+          "source": "ghdl",
+          "fileLocation": [
+            "autoDetect",
+            "${workspaceFolder}"
+          ],
+          "pattern": {
+            "regexp": "^.*?((?:[A-Za-z]:)?[^\\s:]+\\.vhdl?):(\\d+):(\\d+):error: (.*)$",
+            "file": 1,
+            "line": 2,
+            "column": 3,
+            "message": 4
+          }
+        }
+      ]
+    },
+    {
+      "label": "HDL: test all (SV + VHDL)",
+      "type": "shell",
+      "command": "./hdl.cmd cocotb",
+      "group": {
+        "kind": "test",
+        "isDefault": true
+      },
+      "problemMatcher": [
+        {
+          "owner": "icarus",
+          "source": "iverilog",
+          "fileLocation": [
+            "autoDetect",
+            "${workspaceFolder}"
+          ],
+          "pattern": {
+            "regexp": "^((?:[A-Za-z]:)?[^:\\s]+\\.s?v):(\\d+): (error|warning|sorry): (.*)$",
+            "file": 1,
+            "line": 2,
+            "severity": 3,
+            "message": 4
+          }
+        },
+        {
+          "owner": "ghdl",
+          "source": "ghdl",
+          "fileLocation": [
+            "autoDetect",
+            "${workspaceFolder}"
+          ],
+          "pattern": {
+            "regexp": "^((?:[A-Za-z]:)?[^:\\s]+\\.vhdl?):(\\d+):(\\d+):(?:(warning|error|note):)?\\s*([^@].*)$",
+            "file": 1,
+            "line": 2,
+            "column": 3,
+            "severity": 4,
+            "message": 5
+          }
+        },
+        {
+          "owner": "cocotb",
+          "source": "cocotb",
+          "fileLocation": "absolute",
+          "severity": "error",
+          "pattern": [
+            {
+              "regexp": "^\\s*File \\\"((?:[A-Za-z]:)?[^\\\"]*(?:test_\\w+|tb_util)\\.py)\\\", line (\\d+), in .*$",
+              "file": 1,
+              "line": 2
+            },
+            {
+              "regexp": "^\\s*(.*)$",
+              "message": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "HDL: test module (SV)",
+      "type": "shell",
+      "command": "./hdl.cmd cocotb-sv MODS=${input:module}",
+      "group": "test",
+      "problemMatcher": [
+        {
+          "owner": "icarus",
+          "source": "iverilog",
+          "fileLocation": [
+            "autoDetect",
+            "${workspaceFolder}"
+          ],
+          "pattern": {
+            "regexp": "^((?:[A-Za-z]:)?[^:\\s]+\\.s?v):(\\d+): (error|warning|sorry): (.*)$",
+            "file": 1,
+            "line": 2,
+            "severity": 3,
+            "message": 4
+          }
+        },
+        {
+          "owner": "cocotb",
+          "source": "cocotb",
+          "fileLocation": "absolute",
+          "severity": "error",
+          "pattern": [
+            {
+              "regexp": "^\\s*File \\\"((?:[A-Za-z]:)?[^\\\"]*(?:test_\\w+|tb_util)\\.py)\\\", line (\\d+), in .*$",
+              "file": 1,
+              "line": 2
+            },
+            {
+              "regexp": "^\\s*(.*)$",
+              "message": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "HDL: test module (VHDL)",
+      "type": "shell",
+      "command": "./hdl.cmd cocotb-vhdl MODS=${input:module}",
+      "group": "test",
+      "problemMatcher": [
+        {
+          "owner": "ghdl",
+          "source": "ghdl",
+          "fileLocation": [
+            "autoDetect",
+            "${workspaceFolder}"
+          ],
+          "pattern": {
+            "regexp": "^((?:[A-Za-z]:)?[^:\\s]+\\.vhdl?):(\\d+):(\\d+):(?:(warning|error|note):)?\\s*([^@].*)$",
+            "file": 1,
+            "line": 2,
+            "column": 3,
+            "severity": 4,
+            "message": 5
+          }
+        },
+        {
+          "owner": "cocotb",
+          "source": "cocotb",
+          "fileLocation": "absolute",
+          "severity": "error",
+          "pattern": [
+            {
+              "regexp": "^\\s*File \\\"((?:[A-Za-z]:)?[^\\\"]*(?:test_\\w+|tb_util)\\.py)\\\", line (\\d+), in .*$",
+              "file": 1,
+              "line": 2
+            },
+            {
+              "regexp": "^\\s*(.*)$",
+              "message": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "HDL: random-seed regression",
+      "type": "shell",
+      "command": "./hdl.cmd regress MODS=${input:module} SEEDS=${input:seeds}",
+      "group": "test",
+      "problemMatcher": [
+        {
+          "owner": "icarus",
+          "source": "iverilog",
+          "fileLocation": [
+            "autoDetect",
+            "${workspaceFolder}"
+          ],
+          "pattern": {
+            "regexp": "^((?:[A-Za-z]:)?[^:\\s]+\\.s?v):(\\d+): (error|warning|sorry): (.*)$",
+            "file": 1,
+            "line": 2,
+            "severity": 3,
+            "message": 4
+          }
+        },
+        {
+          "owner": "ghdl",
+          "source": "ghdl",
+          "fileLocation": [
+            "autoDetect",
+            "${workspaceFolder}"
+          ],
+          "pattern": {
+            "regexp": "^((?:[A-Za-z]:)?[^:\\s]+\\.vhdl?):(\\d+):(\\d+):(?:(warning|error|note):)?\\s*([^@].*)$",
+            "file": 1,
+            "line": 2,
+            "column": 3,
+            "severity": 4,
+            "message": 5
+          }
+        },
+        {
+          "owner": "cocotb",
+          "source": "cocotb",
+          "fileLocation": "absolute",
+          "severity": "error",
+          "pattern": [
+            {
+              "regexp": "^\\s*File \\\"((?:[A-Za-z]:)?[^\\\"]*(?:test_\\w+|tb_util)\\.py)\\\", line (\\d+), in .*$",
+              "file": 1,
+              "line": 2
+            },
+            {
+              "regexp": "^\\s*(.*)$",
+              "message": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "HDL: waveform (SV)",
+      "type": "shell",
+      "command": "./hdl.cmd wave MOD=${input:moduleOne}",
+      "problemMatcher": []
+    },
+    {
+      "label": "HDL: waveform (VHDL)",
+      "type": "shell",
+      "command": "./hdl.cmd wave MOD=${input:moduleOne} LANG=vhdl",
+      "problemMatcher": []
+    },
+    {
+      "label": "HDL: new module",
+      "type": "shell",
+      "command": "./hdl.cmd new NAME=${input:newName}",
+      "problemMatcher": []
+    },
+    {
+      "label": "HDL: everything",
+      "type": "shell",
+      "command": "./hdl.cmd",
+      "problemMatcher": [
+        {
+          "owner": "verilator",
+          "source": "verilator",
+          "fileLocation": [
+            "autoDetect",
+            "${workspaceFolder}"
+          ],
+          "pattern": {
+            "regexp": "^%(Warning|Error)(?:-[A-Z0-9_]+)?: ((?:[A-Za-z]:)?[^:]+):(\\d+):(\\d+): (.*)$",
+            "severity": 1,
+            "file": 2,
+            "line": 3,
+            "column": 4,
+            "message": 5
+          }
+        },
+        {
+          "owner": "icarus",
+          "source": "iverilog",
+          "fileLocation": [
+            "autoDetect",
+            "${workspaceFolder}"
+          ],
+          "pattern": {
+            "regexp": "^((?:[A-Za-z]:)?[^:\\s]+\\.s?v):(\\d+): (error|warning|sorry): (.*)$",
+            "file": 1,
+            "line": 2,
+            "severity": 3,
+            "message": 4
+          }
+        },
+        {
+          "owner": "ghdl",
+          "source": "ghdl",
+          "fileLocation": [
+            "autoDetect",
+            "${workspaceFolder}"
+          ],
+          "pattern": {
+            "regexp": "^((?:[A-Za-z]:)?[^:\\s]+\\.vhdl?):(\\d+):(\\d+):(?:(warning|error|note):)?\\s*([^@].*)$",
+            "file": 1,
+            "line": 2,
+            "column": 3,
+            "severity": 4,
+            "message": 5
+          }
+        },
+        {
+          "owner": "cocotb",
+          "source": "cocotb",
+          "fileLocation": "absolute",
+          "severity": "error",
+          "pattern": [
+            {
+              "regexp": "^\\s*File \\\"((?:[A-Za-z]:)?[^\\\"]*(?:test_\\w+|tb_util)\\.py)\\\", line (\\d+), in .*$",
+              "file": 1,
+              "line": 2
+            },
+            {
+              "regexp": "^\\s*(.*)$",
+              "message": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "HDL: AI fix failing module",
+      "type": "shell",
+      "command": "./hdl.cmd ai-fix MOD=${input:moduleOne}",
+      "problemMatcher": []
+    },
+    {
+      "label": "HDL: AI port module to other language",
+      "type": "shell",
+      "command": "./hdl.cmd ai-port MOD=${input:moduleOne} TO=${input:toLang}",
+      "problemMatcher": []
+    }
+  ]
+}

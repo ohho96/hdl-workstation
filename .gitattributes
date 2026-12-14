@@ -1,0 +1,4 @@
+# Normalize text files in the repo; Windows launchers keep CRLF so cmd.exe parses them reliably.
+* text=auto
+*.cmd text eol=crlf
+*.ps1 text eol=crlf

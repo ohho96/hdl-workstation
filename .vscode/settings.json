@@ -1,0 +1,9 @@
+{
+  // cocotb tests run on the MSYS2 Python in .venv; point the Python extension at it.
+  "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python.exe",
+  "python.analysis.extraPaths": ["${workspaceFolder}/cocotb"],
+  "files.associations": { "*.vhd": "vhdl", "*.sv": "systemverilog" },
+  "files.exclude": { "build": true, "**/__pycache__": true },
+  "search.exclude": { "build": true, ".venv": true },
+  "terminal.integrated.defaultProfile.windows": "PowerShell"
+}

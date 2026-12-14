@@ -1,0 +1,164 @@
+# HDL workstation (SystemVerilog + VHDL, Windows 11)
+
+Open-source simulation setup on native Windows through MSYS2 (UCRT64), with a small library of common digital blocks. Each block is written twice, once in SystemVerilog and once in VHDL-2008, with the same ports and behavior, and one cocotb (Python) test verifies both versions.
+
+## Module library
+
+| Module | What it is | What the test checks |
+|---|---|---|
+| `counter` | Up-counter with enable and a wrap pulse | Matches a model under random enable, reset mid-count |
+| `alu` | Combinational ALU: ADD, SUB, AND, OR, XOR, SLT, SHL, SHR, plus zero/carry flags | Every op on corner operands (0, 1, max, sign bit), 2,000 random vectors |
+| `sync_fifo` | Single-clock FIFO, first-word fall-through | Random traffic vs. a queue model; must reach full, empty, overflow and underflow attempts; reset with data inside |
+| `lfsr` | 8-bit maximal-length LFSR with load | Matches a model each step, visits all 255 states, load and hold |
+| `edge_detect` | 2-flop synchronizer plus rise/fall pulses | 100 input changes at random sub-clock times give exactly one pulse each; latency is 2 cycles |
+| `uart_tx` | UART transmitter, 8N1 | A Python receiver decodes every frame; back-to-back frames; frame lasts exactly 10 bit times |
+| `uart_rx` | UART receiver, 8N1, framing-error detect | A Python transmitter sends back-to-back bytes; a bad stop bit raises `rx_err` and recovers; a short glitch is ignored |
+
+The bigger blocks (FIFO, UART) use two-process FSMs and have the design notes (interface, FSM, CDC) in their file headers. `counter` also has native self-checking testbenches in each language (`sv/tb_counter.sv`, `vhdl/tb_counter.vhd`) as examples of a testbench without cocotb.
+
+## Installed tools
+
+| Tool | Version | Use |
+|---|---|---|
+| Verilator | 5.054 | SV lint + fast compiled simulation (`--binary --timing`) |
+| Icarus Verilog | 13.0 | SV event-driven simulation, cocotb backend |
+| GHDL (LLVM) | 6.1.0 | VHDL-2008 analysis/simulation, cocotb backend |
+| Yosys | 0.66 | Synthesis check: latches, flip-flop/LUT estimate (VHDL via GHDL `--synth`) |
+| GTKWave | 3.3.128 | Waveforms (VCD, FST, GHW) |
+| cocotb | 2.1.0 | Python testbenches (in `.venv`) |
+| GCC / make / Python | 16.2 / 4.4.1 / 3.14 | MSYS2 UCRT64 |
+
+Everything lives in `C:\msys64`. Tools run from the **MSYS2 UCRT64** shell (Start menu), or from PowerShell through `hdl.ps1`.
+
+**New or reinstalled machine:** `.\setup.ps1` installs MSYS2, the packages and the Python environment, then runs a quick check. It's safe to run again, and only installs what's missing. `.\setup.ps1 -Update` also upgrades every MSYS2 package. After an upgrade, rerun `.\hdl.ps1`: a newer GCC or Verilator can bring new problems like the `-Os` one below.
+
+## Run
+
+Use `hdl <target>` from any terminal in this folder (`hdl.cmd`). `.\hdl.ps1` does the same thing, but only in PowerShell 7: on this PC, Windows PowerShell 5.1 blocks unsigned scripts (`AllSigned`), and `hdl.cmd` isn't affected by that.
+
+`.\hdl.ps1 help` lists every target and the modules it found.
+
+```powershell
+.\hdl.ps1                          # everything: lint, synth, counter native sims, all cocotb tests
+.\hdl.ps1 lint                     # Verilator -Wall on every SV file, GHDL on every VHDL file
+.\hdl.ps1 cocotb                   # all modules, SV (Icarus) then VHDL (GHDL)
+.\hdl.ps1 cocotb-vhdl MODS=uart_rx # one module, one language
+.\hdl.ps1 cocotb MODS="alu lfsr"   # a few modules
+.\hdl.ps1 synth                    # latch check + FF/LUT estimate, both languages
+.\hdl.ps1 regress SEEDS=50         # 50 fresh random seeds per module, both languages
+.\hdl.ps1 cocotb-sv MODS=sync_fifo SEED=1367781027   # replay one seed
+.\hdl.ps1 wave MOD=uart_tx         # GTKWave, signals already shown (runs the test if needed)
+.\hdl.ps1 wave MOD=uart_tx LANG=vhdl
+.\hdl.ps1 new NAME=pwm             # new module skeleton (sv + vhdl + test), passes from the start
+.\hdl.ps1 clean
+```
+
+Each cocotb run ends with a per-module summary table. Any failure makes the command exit nonzero, so the targets work in scripts and CI.
+
+**Random seeds.** By default each test uses a fixed seed, so runs repeat exactly. `regress` uses fresh seeds to find bugs the fixed traffic misses. A failing seed is printed with the command to replay it, and every test logs its seed at the start.
+
+**Synthesis check.** `synth` runs each module through Yosys: SystemVerilog directly, VHDL after GHDL converts it. It reports:
+
+```
+        module         lang    FFs  LUTs  latches  check
+  PASS  sync_fifo      sv      138   145        0  ok
+  PASS  sync_fifo      vhdl    138   141        0  ok
+  PASS  uart_rx        sv       30    26        0  ok
+  ...
+```
+
+- **latches**: any latch fails the check, with the file and line. Usually an `always_comb` or `process` is missing a default or an `else`.
+- **check**: Yosys finds combinational loops, multiple drivers and undriven signals.
+- **FFs / LUTs**: a generic estimate with 4-input LUTs (`python tools/synth.py --lut 6` for 6-input). Real FPGA tools will differ somewhat. State machines keep the encoding you wrote, so the counts reflect your RTL.
+- **SV vs VHDL**: the two versions of a module should need the same number of flip-flops. A difference is printed as a NOTE, and usually means they don't describe the same registers.
+
+Modules are synthesized with their HDL default parameters (e.g. FIFO DEPTH=16), not the test values. Netlists and logs go in `build/synth/<lang>/`.
+
+**Waveforms.** `wave` loads `tools/gtkwave_top.tcl`, which adds the top module's signals (clock and reset first), rejoins the buses that GHDL dumps as single bits, hides parameters, and zooms to fit.
+
+## Local AI (RTX 4080 SUPER)
+
+Two AI commands run on a local model through [Ollama](https://ollama.com). Nothing leaves this PC.
+
+```powershell
+hdl ai-status                      # Ollama running? model loaded? how much is on the GPU
+hdl ai-fix MOD=uart_tx             # diagnose a failing module and fix it, verified
+hdl ai-fix MOD=uart_tx LANG=sv     # one language only
+hdl ai-port MOD=pwm TO=vhdl        # write vhdl/pwm.vhd from sv/pwm.sv, verified
+hdl ai-port MOD=pwm TO=sv FORCE=1  # replace an existing file (backed up, restored on failure)
+```
+
+- **`ai-fix`** reruns lint, synthesis and the cocotb test. It gives the model the real failure output plus the RTL and test with line numbers, then applies the corrected file the model returns. **The change is kept only if lint, synthesis and the test then pass**; otherwise it's reverted, and the model retries with the new failure (3 attempts, `ATTEMPTS=n`). Originals are backed up in `build/ai/backup/`.
+- **`ai-port`** translates a module to the other language using the house style, with an existing module pair as the example. It accepts the result only when it passes lint, has **the same flip-flop count** as the source in synthesis, and passes **the shared cocotb test**. If all attempts fail, the last one is saved in `build/ai/<module>.attempt.*` and nothing in `sv/` or `vhdl/` changes.
+
+**Model:** `qwen3.6:latest` (36B mixture-of-experts, Q4), already installed. About 14 GB of it sits on the GPU and the rest in system RAM. Once it's loaded it reads about 1,000 tokens/s and writes about 80 tokens/s, so a typical attempt takes 15–30 s. Loading takes about 50 s, and the model then stays loaded for 30 minutes. To try another model: `$env:HDL_AI_MODEL = "<name>"`.
+
+**What testing showed** (so you know what to expect):
+
+| Task | Result |
+|---|---|
+| Port `sync_fifo` SV → VHDL | Passed on attempt 1 (14 s) |
+| Port `uart_rx` SV → VHDL | Passed on attempt 2: it fixed its own lint error |
+| Fix an injected off-by-one bit bug in `uart_tx.sv` | Fixed on attempt 3; failed all 3 before the test reported the bit pattern |
+| Free-form explanation of a failure | **Wrong** (blamed a harmless warning; reasoned itself out of the right answer) |
+| Free-form code review | **Wrong** on all 6 points it raised |
+
+That's why only verified features are offered: the tools decide whether the AI was right. Two things made a big difference:
+- **Failure messages that state the evidence.** `tb_util.assert_bytes_equal` names patterns like "each bit arrives one slot late". Clear test messages help the AI as much as they help you.
+- **Writing down gotchas in the model's instructions** (`CONVENTIONS` in `tools/ai.py`). The VHDL "`use` clauses apply only to the next design unit" rule turned a failed port into a first-try pass.
+
+`THINK=1` turns on the model's reasoning mode. It's slower, capped at 8,000 tokens, and in testing it often used the whole cap without answering, so it's off by default.
+
+## VS Code
+
+Open the `hdl-workstation` folder in VS Code.
+
+- It offers to install the recommended extensions: SystemVerilog and VHDL highlighting, a VHDL language server, and Python.
+- Tasks call `hdl.cmd`, so they work in either PowerShell version.
+- **Ctrl+Shift+B** runs lint. **HDL: synthesis check** runs `synth`. **Ctrl+Shift+P → Tasks: Run Task → HDL: …** runs tests, regressions, waveforms, the new-module scaffold, **AI fix** or **AI port**, with a module picker.
+- Errors from Verilator, Icarus, GHDL, Yosys and failed cocotb assertions show up in the **Problems** panel. Click one to jump to the line.
+
+## Adding a module
+
+```powershell
+.\hdl.ps1 new NAME=my_block
+```
+
+This creates `sv/my_block.sv`, `vhdl/my_block.vhd` and `cocotb/test_my_block.py`: a register with enable that already passes in both languages. It also adds the module to the VS Code pickers. Replace the logic, keeping port names the same in both languages, because one Python test drives either. Then extend the test. Set `PARAMS = {...}` in the test file for the parameters/generics to test with.
+
+Modules are found automatically from `cocotb/test_*.py`, so there's no list to edit. A module with only an SV or only a VHDL version is skipped for the other language.
+
+Test helpers in `cocotb/tb_util.py`: `start_and_reset(dut)` starts the clock and resets the design, `make_rng(dut, default_seed)` returns a seeded random generator, and `param("NAME", default)` reads a parameter value.
+
+## Layout
+
+```
+sv/<module>.sv           SystemVerilog RTL (async active-low reset throughout)
+vhdl/<module>.vhd        VHDL-2008 twin, same ports
+cocotb/test_<module>.py  one Python test for both languages (+ PARAMS)
+cocotb/tb_util.py        clock/reset, seed and parameter helpers
+cocotb/run.py            runner: python cocotb/run.py icarus|ghdl [modules] [--seed N | --seeds N]
+cocotb/new_module.py     module scaffold
+tools/gtkwave_top.tcl    GTKWave startup script
+tools/synth.py           Yosys synthesis check
+tools/ai.py              local-AI fix / port (Ollama)
+sv/tb_counter.sv         native SV testbench example (reference model, scoreboard, SVA)
+vhdl/tb_counter.vhd      native VHDL testbench example
+setup.ps1, requirements.txt   reinstall the toolchain
+.vscode/                 tasks, problem matchers, recommended extensions
+Makefile, hdl.cmd, hdl.ps1   targets / launchers (hdl.cmd works in any terminal)
+```
+
+## Windows workarounds (already handled in Makefile / run.py)
+
+- **Verilator wrapper:** the Perl `verilator` script can't resolve its own path on Windows. The Makefile calls `verilator_bin` directly and sets `VERILATOR_ROOT=C:/msys64/ucrt64/share/verilator`.
+- **Verilator make:** `--binary` runs `$MAKE`, which is `mingw32-make` here, so the Makefile exports it.
+- **GCC 16.2 `-Os` bug:** MSYS2 GCC 16.2 fails to link `std::string` at `-Os`, which is Verilator's default. C++ builds at `-O2` instead (`VL_OPT`).
+- **cocotb + GHDL:** the VPI DLL needs `libghdlvpi.dll` (in `ucrt64\lib`) and cocotb's `libs` on PATH. `run.py` sets both, and runs from the build folder because that's where GHDL puts its executable.
+
+## Limits
+
+- **No mixed-language simulation.** SV and VHDL simulate separately. For mixed designs, use a vendor simulator (AMD Vivado xsim, or Questa-Intel FPGA Starter).
+- **Partial SV support.** Icarus doesn't support concurrent SVA, so assertions (in `tb_counter.sv` and `sync_fifo.sv`) are skipped under `__ICARUS__`. Verilator checks them in `sim-sv-verilator` and lints them in every module. Yosys's open-source parser doesn't accept concurrent SVA either, so they're also wrapped in `` `ifndef SYNTHESIS ``. Icarus also rejects `?:` between enum values, so the FSMs use `if`/`else` there. Neither tool supports full UVM-style class-based verification.
+- **cocotb runs on Icarus and GHDL only.** cocotb 2.1 doesn't build its Verilator library on Windows, so Verilator runs only the native `tb_counter` testbench. This means the FIFO's SVA assertions are linted but never run. The cocotb FIFO test checks the same rules (count never exceeds DEPTH, full and empty are never both high) through its model.
+- **No NVC or Surfer.** They aren't in MSYS2 or winget. You can install them from their own release pages.

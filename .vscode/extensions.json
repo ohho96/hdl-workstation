@@ -1,0 +1,8 @@
+{
+  // VS Code offers to install these when you open this folder.
+  "recommendations": [
+    "mshr-h.veriloghdl",   // SystemVerilog/Verilog syntax highlighting, snippets, outline
+    "hbohlin.vhdl-ls",     // VHDL language server: highlighting, go-to-definition, live errors
+    "ms-python.python"     // cocotb tests: completion, go-to-definition
+  ]
+}

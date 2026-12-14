@@ -1,0 +1,8 @@
+build/
+.venv/
+__pycache__/
+results.xml
+*.vcd
+*.fst
+*.ghw
+*.cf
