@@ -40,7 +40,7 @@ if [[ "${VMAJ:-0}" -lt 5 ]]; then
   warn "Verilator $(verilator --version | awk '{print $2}') is older than 5.0: 'make sim-sv-verilator' will not work."
   warn "Lint, Icarus, GHDL, cocotb, synthesis and HDL Studio are fine. For Verilator 5, use Ubuntu 24.04+."
 fi
-if ! ghdl --synth --help >/dev/null 2>&1; then
+if ! ghdl --synth --std=08 vhdl/counter.vhd -e counter >/dev/null 2>&1; then
   warn "This GHDL has no built-in synthesis: the VHDL half of the synthesis check will fail."
 fi
 
@@ -49,7 +49,7 @@ step "Python packages (.venv)"
 .venv/bin/python -m pip install --quiet --disable-pip-version-check -r requirements.txt
 
 step "Tool versions"
-verilator --version; yosys -V; iverilog -V 2>&1 | head -1; ghdl --version | head -1
+verilator --version; yosys -V; iverilog -V 2>&1 | sed -n 1p; ghdl --version | sed -n 1p
 .venv/bin/python -c "import cocotb; print('cocotb', cocotb.__version__)"
 
 step "Quick check: lint, synthesis and counter test in both languages"

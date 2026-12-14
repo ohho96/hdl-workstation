@@ -16,6 +16,9 @@ VERILATOR := verilator
 VL_OPT :=
 endif
 
+# --quiet hides Verilator's report; versions before ~5.024 (e.g. Ubuntu 24.04's 5.020) reject it.
+VL_QUIET := $(shell $(VERILATOR) --quiet --version >/dev/null 2>&1 && echo --quiet)
+
 SV_RTL   := $(filter-out sv/tb_%,$(wildcard sv/*.sv))
 VHDL_RTL := $(filter-out vhdl/tb_%,$(wildcard vhdl/*.vhd))
 WAVE     := gtkwave -S tools/gtkwave_top.tcl
@@ -58,7 +61,7 @@ help:
 
 lint:
 	@for f in $(SV_RTL); do echo "verilator lint $$f"; \
-	  $(VERILATOR) --lint-only -Wall --quiet $$f || exit 1; done
+	  $(VERILATOR) --lint-only -Wall $(VL_QUIET) $$f || exit 1; done
 	ghdl -s --std=08 $(VHDL_RTL)
 
 sim-sv-icarus:

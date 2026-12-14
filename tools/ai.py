@@ -102,7 +102,7 @@ def rtl_path(module: str, lang: str) -> Path:
 def lint(module: str, lang: str) -> tuple[bool, str]:
     path = str(rtl_path(module, lang).relative_to(ROOT))
     if lang == "sv":
-        return run(["verilator_bin" if os.name == "nt" else "verilator", "--lint-only", "-Wall", "--quiet", path])
+        return run(["verilator_bin" if os.name == "nt" else "verilator", "--lint-only", "-Wall", path])
     return run(["ghdl", "-s", "--std=08", path])
 
 

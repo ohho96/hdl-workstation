@@ -37,7 +37,7 @@ PY="$(brew --prefix python@3.13)/bin/python3.13"
 .venv/bin/python -m pip install --quiet --disable-pip-version-check -r requirements.txt
 
 step "Tool versions"
-verilator --version; yosys -V; iverilog -V 2>&1 | head -1; ghdl --version | head -1
+verilator --version; yosys -V; iverilog -V 2>&1 | sed -n 1p; ghdl --version | sed -n 1p
 .venv/bin/python -c "import cocotb; print('cocotb', cocotb.__version__)"
 
 step "Quick check: lint, synthesis and counter test in both languages"
