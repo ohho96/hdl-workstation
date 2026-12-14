@@ -162,3 +162,7 @@ Makefile, hdl.cmd, hdl.ps1   targets / launchers (hdl.cmd works in any terminal)
 - **Partial SV support.** Icarus doesn't support concurrent SVA, so assertions (in `tb_counter.sv` and `sync_fifo.sv`) are skipped under `__ICARUS__`. Verilator checks them in `sim-sv-verilator` and lints them in every module. Yosys's open-source parser doesn't accept concurrent SVA either, so they're also wrapped in `` `ifndef SYNTHESIS ``. Icarus also rejects `?:` between enum values, so the FSMs use `if`/`else` there. Neither tool supports full UVM-style class-based verification.
 - **cocotb runs on Icarus and GHDL only.** cocotb 2.1 doesn't build its Verilator library on Windows, so Verilator runs only the native `tb_counter` testbench. This means the FIFO's SVA assertions are linted but never run. The cocotb FIFO test checks the same rules (count never exceeds DEPTH, full and empty are never both high) through its model.
 - **No NVC or Surfer.** They aren't in MSYS2 or winget. You can install them from their own release pages.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
