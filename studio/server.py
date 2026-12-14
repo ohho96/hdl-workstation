@@ -16,6 +16,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import socket
 import subprocess
 import sys
@@ -40,8 +41,11 @@ LANGS = {
 NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,40}$")
 EDITABLE = re.compile(r"^(sv/[A-Za-z]\w{0,40}\.sv|vhdl/[A-Za-z]\w{0,40}\.vhd|cocotb/test_[A-Za-z]\w{0,40}\.py)$")
 TOKEN = secrets.token_urlsafe(24)
-ENV = dict(os.environ, VERILATOR_ROOT="C:/msys64/ucrt64/share/verilator", MAKE="mingw32-make",
-           PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+WINDOWS = os.name == "nt"
+ENV = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+if WINDOWS:  # MSYS2 toolchain quirks (see Makefile)
+    ENV.update(VERILATOR_ROOT="C:/msys64/ucrt64/share/verilator", MAKE="mingw32-make")
+VERILATOR = "verilator_bin" if WINDOWS else "verilator"
 CHAT_SYSTEM = """You are the assistant inside HDL Studio, an app where the user writes and tests SystemVerilog
 and VHDL. The user is learning digital design: explain in plain words, briefly, and describe the
 hardware the code builds (flip-flops, multiplexers, counters) when it helps.
@@ -207,7 +211,14 @@ class Job:
     def cancel(self) -> None:
         self.cancelled = True
         if self.proc and self.proc.poll() is None:
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(self.proc.pid)], capture_output=True)
+            if WINDOWS:
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(self.proc.pid)], capture_output=True)
+            else:  # the run is its own process group: stop it and the simulator it started
+                import signal
+                try:
+                    os.killpg(self.proc.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
 
 
 JOBS: dict[str, Job] = {}
@@ -219,7 +230,7 @@ def run_cmd(job: Job, cmd: list[str]) -> tuple[bool, str]:
     start = job.size
     job.proc = subprocess.Popen(cmd, cwd=ROOT, env=ENV, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
-                                bufsize=1)
+                                bufsize=1, start_new_session=not WINDOWS)
     for line in job.proc.stdout:
         job.write(line.replace(ROOT.as_posix() + "/", "").replace(str(ROOT) + "\\", ""))
     rc = job.proc.wait()
@@ -246,7 +257,7 @@ def steps_for(req: dict) -> tuple[str, str | None, list[tuple[str, list[str]]]]:
     if not rtl(module, lang).exists():
         raise ValueError(f"{module} has no {LANGS[lang]['name']} file yet")
     path = rtl(module, lang).relative_to(ROOT).as_posix()
-    lint = (["verilator_bin", "--lint-only", "-Wall", path] if lang == "sv"
+    lint = ([VERILATOR, "--lint-only", "-Wall", path] if lang == "sv"
             else ["ghdl", "-s", "--std=08", path])
     synth = [PY, "tools/synth.py", module, "--lang", lang]
     test = [PY, "cocotb/run.py", LANGS[lang]["sim"], module]
@@ -305,7 +316,10 @@ def tool_job(job: Job, steps: list[tuple[str, list[str]]], action: str) -> None:
             sim = LANGS[job.lang]["sim"]
             ext = "ghw" if job.lang == "vhdl" else "fst"
             wave = ROOT / "build" / f"cocotb_{sim}" / job.module / f"{job.module}.{ext}"
-            subprocess.Popen(["gtkwave", "-S", "tools/gtkwave_top.tcl", str(wave)], cwd=ROOT, env=ENV,
+            viewer = ["gtkwave", "-S", "tools/gtkwave_top.tcl", str(wave)]
+            if not WINDOWS and not shutil.which("gtkwave") and Path("/Applications/gtkwave.app").exists():
+                viewer = ["open", "-a", "gtkwave", "--args", "-S", str(ROOT / "tools/gtkwave_top.tcl"), str(wave)]
+            subprocess.Popen(viewer, cwd=ROOT, env=ENV,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
             job.write(f"\nOpened GTKWave with {wave.relative_to(ROOT).as_posix()}\n")
     except Exception as exc:  # report, never kill the server
@@ -546,9 +560,13 @@ def free_port(start: int) -> int:
 
 
 def open_window(url: str) -> None:
-    """Open the app in its own Edge window (no tabs or address bar); fall back to the default browser."""
-    edge = [p for p in (r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-                        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe") if Path(p).exists()]
+    """Open the app in its own browser window (no tabs or address bar); fall back to the default browser."""
+    candidates = ([r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                   r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"] if WINDOWS else
+                  ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                   "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+                   "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"])
+    edge = [p for p in candidates if Path(p).exists()]
     if edge:
         subprocess.Popen([edge[0], f"--app={url}", "--window-size=1500,950"],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

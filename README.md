@@ -52,6 +52,16 @@ Keep the black "HDL Studio server" window open while you use the app; closing it
 
 **Saved errors** are kept in the `errors/` folder (not uploaded to GitHub). Each one is a readable `.md` file with the tool output and the source at the time of the failure. To get help with one later, tell Claude Code: *"Fix the saved error in errors/<name>.md"*.
 
+## macOS
+
+Everything above also works on a Mac (Apple Silicon or Intel):
+
+1. Install [Homebrew](https://brew.sh) if you don't have it.
+2. In Terminal, in this folder: `bash setup-mac.sh`. This installs Verilator, Icarus, GHDL, Yosys, Python and GTKWave, then runs a quick check.
+3. **Double-click `studio.command`** in Finder to open HDL Studio. The first time, macOS may say it's from an unidentified developer: right-click it, choose **Open**, then **Open** again.
+
+From Terminal, use `make <target>` wherever this README says `hdl <target>` (for example `make cocotb MODS=uart_tx`). On a Mac, local AI needs [Ollama](https://ollama.com) and a model small enough for your Mac's memory. Otherwise choose Claude, OpenAI or Gemini in **AI settings**.
+
 ## Run
 
 Use `hdl <target>` from any terminal in this folder (`hdl.cmd`). `.\hdl.ps1` does the same thing, but only in PowerShell 7: on this PC, Windows PowerShell 5.1 blocks unsigned scripts (`AllSigned`), and `hdl.cmd` isn't affected by that.

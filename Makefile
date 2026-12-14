@@ -1,6 +1,8 @@
-# Run from the MSYS2 UCRT64 shell, or from PowerShell with .\hdl.ps1 <target>
+# Windows: run via hdl.cmd (MSYS2 UCRT64). macOS / Linux: run 'make <target>' (see setup-mac.sh).
 BUILD := build
 PY    := .venv/bin/python
+UNAME := $(shell uname -s 2>/dev/null)
+ifneq ($(filter Windows_NT,$(OS))$(findstring MINGW,$(UNAME))$(findstring MSYS,$(UNAME)),)
 # Native Verilator can't resolve its built-in /ucrt64/... path; give it a Windows path.
 export VERILATOR_ROOT ?= C:/msys64/ucrt64/share/verilator
 # Call the binary directly: the Perl 'verilator' wrapper fails to resolve its path on Windows.
@@ -9,6 +11,10 @@ VERILATOR := verilator_bin
 export MAKE
 # MSYS2 GCC 16.2 can't link std::string at -Os (Verilator's default); build its C++ at -O2.
 VL_OPT := -MAKEFLAGS "OPT_FAST=-O2 OPT_SLOW=-O2 OPT_GLOBAL=-O2"
+else
+VERILATOR := verilator
+VL_OPT :=
+endif
 
 SV_RTL   := $(filter-out sv/tb_%,$(wildcard sv/*.sv))
 VHDL_RTL := $(filter-out vhdl/tb_%,$(wildcard vhdl/*.vhd))

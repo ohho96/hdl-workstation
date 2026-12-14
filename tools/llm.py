@@ -48,6 +48,8 @@ def settings_path() -> Path:
     if os.environ.get("HDL_STUDIO_HOME"):
         return Path(os.environ["HDL_STUDIO_HOME"]) / "settings.json"
     profile = os.environ.get("USERPROFILE") or (os.environ.get("HOMEDRIVE", "") + os.environ.get("HOMEPATH", ""))
+    if not profile and os.name != "nt":  # macOS / Linux
+        profile = str(Path.home())
     if not profile:  # bare MSYS shell: native Python sees HOME as C:/msys64/home/<user>
         home = os.environ.get("HOME", "/home/user")
         profile = home if re.match(r"[A-Za-z]:", home) else "C:/msys64" + home
