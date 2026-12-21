@@ -18,7 +18,7 @@ def make_rng(dut, default_seed: int) -> random.Random:
     """Random generator for a test. Uses SEED from run.py (--seed/--seeds) when given,
     otherwise the test's fixed default, and logs the seed so any failure can be replayed."""
     seed = int(os.environ.get("SEED", default_seed))
-    dut._log.info("random seed = %d  (replay: run.py <sim> <module> --seed %d)", seed, seed)
+    dut._log.info("random seed = %d  (replay with: --seed %d)", seed, seed)
     return random.Random(seed)
 
 

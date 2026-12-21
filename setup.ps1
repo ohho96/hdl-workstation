@@ -12,7 +12,7 @@ $ErrorActionPreference = 'Stop'
 
 $Msys = 'C:\msys64'
 $Bash = "$Msys\usr\bin\bash.exe"
-$Packages = 'iverilog verilator ghdl-llvm gtkwave yosys make gcc python python-pip' -split ' ' |
+$Packages = 'iverilog verilator ghdl-llvm gtkwave yosys z3 make gcc python python-pip' -split ' ' |
     ForEach-Object { "mingw-w64-ucrt-x86_64-$_" }
 
 function Invoke-Msys([string]$cmd) {
@@ -49,6 +49,10 @@ try {
     }
     Write-Host '==> Installing Python packages from requirements.txt' -ForegroundColor Cyan
     Invoke-Msys '.venv/bin/python -m pip install --quiet --disable-pip-version-check -r requirements.txt'
+
+    Write-Host '==> UVM library for the UVM examples' -ForegroundColor Cyan
+    try { Invoke-Msys '.venv/bin/python tools/uvm.py fetch' }
+    catch { Write-Host '   Could not download it now; "hdl uvm" will try again.' -ForegroundColor Yellow }
 
     # 4. Check
     Write-Host '==> Tool versions' -ForegroundColor Cyan

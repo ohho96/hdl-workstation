@@ -8,7 +8,8 @@ const S = {
   modules: [], module: null, tab: "sv", files: {}, problems: [], status: {},
   ai: null, busy: null, outRaw: "", lastRunLog: "", chat: [], chatJob: null, filter: "",
 };
-const TAB_LANG = { sv: "sv", vhdl: "vhdl", test: "py" };
+const TAB_LANG = { sv: "sv", vhdl: "vhdl", test: "py", uvmsv: "sv", uvmpy: "py" };
+const FILE_TABS = Object.keys(TAB_LANG);
 const LANG_NAME = { sv: "SystemVerilog", vhdl: "VHDL" };
 
 // ---------------------------------------------------------------- helpers
@@ -34,10 +35,11 @@ function toast(msg, bad = false, ms = 3500) {
   clearTimeout(toast.timer); toast.timer = setTimeout(() => (t.hidden = true), ms);
 }
 function pathFor(module, tab) {
-  return tab === "sv" ? `sv/${module}.sv` : tab === "vhdl" ? `vhdl/${module}.vhd` : `cocotb/test_${module}.py`;
+  return { sv: `sv/${module}.sv`, vhdl: `vhdl/${module}.vhd`, test: `cocotb/test_${module}.py`,
+    uvmsv: `uvm/${module}_uvm.sv`, uvmpy: `uvm/${module}_uvm.py` }[tab];
 }
-function tabOfPath(path) { return path.startsWith("sv/") ? "sv" : path.startsWith("vhdl/") ? "vhdl" : "test"; }
-const curLang = () => (S.tab === "vhdl" ? "vhdl" : S.tab === "sv" ? "sv" : (S.lastLang || "sv"));
+function tabOfPath(path) { return path.startsWith("uvm/") ? (path.endsWith(".sv") ? "uvmsv" : "uvmpy") : path.startsWith("sv/") ? "sv" : path.startsWith("vhdl/") ? "vhdl" : "test"; }
+const curLang = () => (S.tab === "vhdl" ? "vhdl" : S.tab === "sv" || S.tab === "uvmsv" ? "sv" : (S.lastLang || "sv"));
 
 // ---------------------------------------------------------------- syntax highlighting
 const WORDS = {
@@ -82,11 +84,13 @@ function highlight(text, lang) {
 
 // ---------------------------------------------------------------- editor
 const code = $("code"), hl = $("hl"), gutter = $("gutter");
-function currentFile() { return S.module ? S.files[pathFor(S.module, S.tab)] : null; }
+function currentFile() { return S.module && S.tab !== "schem" ? S.files[pathFor(S.module, S.tab)] : null; }
 
 function renderEditor() {
   const f = currentFile();
   const empty = $("emptyFile");
+  $("schem").hidden = !(S.module && S.tab === "schem");
+  if (S.module && S.tab === "schem") { empty.hidden = true; return; }
   if (!S.module) {
     empty.hidden = false;
     empty.innerHTML = `<div style="font-size:18px;color:var(--text)">Welcome to HDL Studio</div>
@@ -144,7 +148,7 @@ code.addEventListener("input", () => {
 code.addEventListener("keydown", (e) => {
   if (e.key === "Tab" && !e.ctrlKey && !e.altKey) {
     e.preventDefault();
-    document.execCommand("insertText", false, S.tab === "test" ? "    " : "  ");
+    document.execCommand("insertText", false, TAB_LANG[S.tab] === "py" ? "    " : "  ");
   } else if (e.key === "Enter" && !e.ctrlKey && !e.shiftKey) {
     const before = code.value.slice(0, code.selectionStart);
     const indent = before.slice(before.lastIndexOf("\n") + 1).match(/^[ \t]*/)[0];
@@ -153,8 +157,8 @@ code.addEventListener("keydown", (e) => {
 });
 function jumpTo(path, line) {
   const tab = tabOfPath(path);
-  const m = path.match(/(?:sv|vhdl)\/(\w+)\.|cocotb\/test_(\w+)\./);
-  const mod = m && (m[1] || m[2]);
+  const m = path.match(/uvm\/(\w+)_uvm\.|\b(?:sv|vhdl)\/(\w+)\.|cocotb\/test_(\w+)\./);
+  const mod = m && (m[1] || m[2] || m[3]);
   const go = () => {
     const lines = code.value.split("\n");
     const start = lines.slice(0, line - 1).reduce((a, l) => a + l.length + 1, 0);
@@ -173,12 +177,12 @@ async function loadFile(path) {
   return (S.files[path] = { content: d.content, saved: d.content, exists: d.exists, dirty: false });
 }
 async function reloadFromDisk(module) {
-  for (const t of ["sv", "vhdl", "test"]) {
+  for (const t of FILE_TABS) {
     const p = pathFor(module, t);
     if (S.files[p] && S.files[p].dirty) continue;
     delete S.files[p];
   }
-  if (module === S.module) { await loadFile(pathFor(module, S.tab)); renderEditor(); updateTabs(); updateSaveState(); }
+  if (module === S.module) await switchTab(S.tab);
 }
 async function saveFile(path) {
   const f = S.files[path];
@@ -188,7 +192,7 @@ async function saveFile(path) {
 }
 async function saveModule() {
   if (!S.module) return;
-  const paths = ["sv", "vhdl", "test"].map((t) => pathFor(S.module, t));
+  const paths = FILE_TABS.map((t) => pathFor(S.module, t));
   for (const p of paths) await saveFile(p);
   updateSaveState(); updateTabs(); refreshModules();
 }
@@ -207,17 +211,21 @@ function updateTabs() {
   document.querySelectorAll(".tab").forEach((b) => {
     b.classList.toggle("active", b.dataset.tab === S.tab);
     b.setAttribute("aria-selected", b.dataset.tab === S.tab);
+    if (b.dataset.tab.startsWith("uvm")) b.hidden = !(m && m[b.dataset.tab]);
+    if (b.dataset.tab === "schem") { b.hidden = !m; return; }
     const f = S.module && S.files[pathFor(S.module, b.dataset.tab)];
-    const has = m && (b.dataset.tab === "test" ? m.test : m[b.dataset.tab]);
+    const has = m && m[b.dataset.tab];
     b.style.opacity = has || (f && f.dirty) ? 1 : 0.55;
   });
-  $("moduleTitle").innerHTML = S.module ? `<b>${esc(S.module)}</b>` : "No module open";
-  $("qPort").textContent = S.tab === "vhdl" ? "Translate to SV" : "Translate to VHDL";
+  $("btnUvm").hidden = !(m && (m.uvmsv || m.uvmpy));
+  $("moduleTitle").innerHTML = S.module ? `<b>${esc(S.module)}</b>${m && m.about ? `<span class="about">${esc(m.about)}</span>` : ""}` : "No module open";
+  $("qPort").textContent = curLang() === "vhdl" ? "Translate to SV" : "Translate to VHDL";
 }
 async function switchTab(tab) {
   S.tab = tab;
-  if (tab !== "test") S.lastLang = tab;
+  if (tab === "sv" || tab === "vhdl") S.lastLang = tab;
   updateTabs();
+  if (tab === "schem") { renderEditor(); updateSaveState(); if (S.module) await drawSchematic(); return; }
   if (S.module) await loadFile(pathFor(S.module, tab));
   renderEditor(); updateSaveState();
   code.scrollTop = 0; syncScroll();
@@ -226,7 +234,9 @@ async function openModule(name, tab) {
   S.module = name;
   localStorage.setItem("hdlstudio.module", name);
   const m = S.modules.find((x) => x.name === name);
-  if (!tab) tab = S.tab === "test" ? "test" : m && !m[S.tab] && m[S.tab === "sv" ? "vhdl" : "sv"] ? (S.tab === "sv" ? "vhdl" : "sv") : S.tab;
+  if (!tab && (S.tab === "test" || S.tab === "schem" || (m && m[S.tab]))) tab = S.tab;
+  if (!tab && S.tab.startsWith("uvm")) tab = "sv";
+  if (!tab) tab = m && !m[S.tab] && m[S.tab === "sv" ? "vhdl" : "sv"] ? (S.tab === "sv" ? "vhdl" : "sv") : S.tab;
   renderModules();
   await switchTab(tab);
 }
@@ -245,12 +255,15 @@ async function refreshState() {
 const refreshModules = () => refreshState().catch(() => {});
 function renderModules() {
   const ul = $("moduleList");
-  const items = S.modules.filter((m) => m.name.includes(S.filter));
+  const items = S.modules.filter((m) => `${m.name} ${m.about} ${m.uvmsv || m.uvmpy ? "uvm" : ""}`.toLowerCase().includes(S.filter.toLowerCase()));
+  let level = null;
   ul.innerHTML = items.map((m) => {
     const st = S.status[m.name] || "";
-    return `<li data-name="${esc(m.name)}" class="${m.name === S.module ? "active" : ""}" tabindex="0">
+    const head = m.level !== level ? `<li class="level">${esc(m.level)}</li>` : "";
+    level = m.level;
+    return `${head}<li data-name="${esc(m.name)}" class="${m.name === S.module ? "active" : ""}" tabindex="0" title="${esc(m.about)}">
       <span class="dot ${st}" title="${st === "ok" ? "last run passed" : st === "fail" ? "last run failed" : ""}"></span>${esc(m.name)}
-      <span class="tags"><span class="tag ${m.sv ? "on" : ""}" title="SystemVerilog">SV</span><span class="tag ${m.vhdl ? "on" : ""}" title="VHDL">VHD</span><span class="tag ${m.test ? "on" : ""}" title="Test">T</span></span></li>`;
+      <span class="tags"><span class="tag ${m.sv ? "on" : ""}" title="SystemVerilog">SV</span><span class="tag ${m.vhdl ? "on" : ""}" title="VHDL">VHD</span><span class="tag ${m.test ? "on" : ""}" title="Test">T</span>${m.uvmsv || m.uvmpy ? `<span class="tag on" title="Has a UVM testbench">UVM</span>` : ""}</span></li>`;
   }).join("") || `<li style="color:var(--dim);cursor:default">No modules match.</li>`;
 }
 $("moduleList").addEventListener("click", (e) => {
@@ -266,10 +279,12 @@ $("filter").addEventListener("input", (e) => { S.filter = e.target.value.trim();
 // ---------------------------------------------------------------- output
 // Icarus prints this for correct code; it never causes a failure.
 const HARMLESS = /sorry: constant selects in always_\* processes/;
-const LOC = /\b(sv|vhdl|cocotb)[\\/]([A-Za-z]\w*\.(?:sv|vhd|py))(?:", line |:|\()(\d+)/g;
+const LOC = /\b(sv|vhdl|cocotb|uvm)[\\/]([A-Za-z]\w*\.(?:sv|vhd|py))(?:", line |:|\()(\d+)/g;
 function lineClass(l) {
   if (/^=== .* ===$/.test(l)) return "l-head";
   if (/^\(.*\)$/.test(l) || /^\[Saved|^\[\d+ saved/.test(l) || HARMLESS.test(l)) return "l-note";
+  if (/^UVM_(ERROR|FATAL|WARNING|INFO) :/.test(l)) return /^UVM_(ERROR|FATAL) :\s+[1-9]/.test(l) ? "l-bad" : "";
+  if (/^  PASS  /.test(l) || /functional coverage/.test(l)) return "l-ok";
   if (/FAIL=[1-9]|\bFAIL\b(?!=)|error|AssertionError|NOT FIXED|NOT PORTED|still fails|Traceback|FAILED|latch(es)?: [1-9]/i.test(l) && !/FAIL=0\b.*$/.test(l)) return "l-bad";
   if (/\bPASS\b|PASS=|FIXED:|PORTED:|\.\.\. ok$|all passed|passes/.test(l)) return "l-ok";
   if (/warning|NOTE/i.test(l)) return "l-warn";
@@ -324,7 +339,7 @@ function renderStages(stages) {
 }
 
 // ---------------------------------------------------------------- running
-const RUN_BUTTONS = ["btnRun", "btnCheck", "btnSynth", "btnTest", "btnWave", "qFix", "qPort", "btnNew"];
+const RUN_BUTTONS = ["btnRun", "btnCheck", "btnSynth", "btnTest", "btnUvm", "btnWave", "qFix", "qPort", "btnNew"];
 function setBusy(job) {
   S.busy = job;
   RUN_BUTTONS.forEach((id) => ($(id).disabled = !!job));
@@ -339,7 +354,7 @@ async function runAction(action, extra = {}) {
     const { job } = await api("/api/run", { action, module: S.module, lang, ...extra });
     setBusy(job);
     S.outRaw = ""; S.problems = []; paint();
-    const title = { run: "Run", check: "Check", synth: "Synthesis", test: "Test", wave: "Waveform", fix: "AI fix", port: "AI translate", new: "New module" }[action];
+    const title = { run: "Run", check: "Check", synth: "Synthesis", test: "Test", uvm: "UVM test", wave: "Waveform", fix: "AI fix", port: "AI translate", new: "New module" }[action];
     S.outRaw = `${title}: ${extra.name || S.module}${action === "new" ? "" : ` (${LANG_NAME[lang]})`}\n`;
     renderOutput();
     let since = 0, j;
@@ -364,7 +379,7 @@ function finishRun(action, lang, j, extra) {
   S.problems = parseProblems(S.outRaw);
   const failed = j.stages.find((s) => s.state === "fail");
   let banner = "";
-  if (["run", "check", "synth", "test", "wave"].includes(action)) {
+  if (["run", "check", "synth", "test", "uvm", "wave"].includes(action)) {
     S.status[S.module] = j.ok ? "ok" : "fail";
     if (j.ok) {
       banner = `<div class="banner ok">✓ ${action === "run" ? "All steps passed." : "Passed."}${j.resolved ? ` ${j.resolved} saved error(s) marked fixed.` : ""}</div>`;
@@ -373,7 +388,7 @@ function finishRun(action, lang, j, extra) {
       banner = `<div class="banner bad">✕ ${esc(failed.name)} failed.
         ${first ? `<button class="small" onclick="jumpTo('${first.path}', ${first.line})">Go to ${esc(first.path)}:${first.line}</button>` : ""}
         <button class="small" onclick="quickExplain()">Explain with AI</button>
-        <button class="small" onclick="quickFix()">Fix it (verified)</button>
+        ${action === "uvm" ? "" : `<button class="small" onclick="quickFix()">Fix it (verified)</button>`}
         ${j.error_id ? `<button class="small ghost" onclick="openErrors()">Saved in Errors</button>` : ""}</div>`;
     }
   } else if (action === "fix" || action === "port" || action === "new") {
@@ -389,7 +404,18 @@ function finishRun(action, lang, j, extra) {
   renderOutput(banner);
   renderModules(); paint();
 }
-$("btnRun").addEventListener("click", () => runAction("run"));
+// UVM: on a UVM tab, run that testbench. Elsewhere follow the design language: the SystemVerilog UVM
+// testbench for SV, the Python one for VHDL.
+function runUvm() {
+  const m = S.modules.find((x) => x.name === S.module);
+  if (!m) return toast("Open a module first.");
+  const lang = curLang();
+  const flavor = S.tab === "uvmsv" ? "sv" : S.tab === "uvmpy" || (lang === "vhdl" && m.uvmpy) || !m.uvmsv ? "py" : "sv";
+  runAction("uvm", { flavor, lang: flavor === "sv" ? "sv" : lang });
+}
+const runMain = () => (S.tab.startsWith("uvm") ? runUvm() : runAction("run"));
+$("btnRun").addEventListener("click", runMain);
+$("btnUvm").addEventListener("click", runUvm);
 $("btnCheck").addEventListener("click", () => runAction("check"));
 $("btnSynth").addEventListener("click", () => runAction("synth"));
 $("btnTest").addEventListener("click", () => runAction("test"));
@@ -398,7 +424,7 @@ $("btnStop").addEventListener("click", () => S.busy && api("/api/cancel", { job:
 $("btnSave").addEventListener("click", () => saveModule().then(() => toast("Saved")).catch((e) => toast(e.message, true)));
 document.addEventListener("keydown", (e) => {
   if (e.ctrlKey && e.key.toLowerCase() === "s") { e.preventDefault(); $("btnSave").click(); }
-  if (e.ctrlKey && e.key === "Enter") { e.preventDefault(); runAction("run"); }
+  if (e.ctrlKey && e.key === "Enter") { e.preventDefault(); runMain(); }
   if (e.key === "Escape" && !$("modal").hidden) closeModal();
 });
 window.addEventListener("beforeunload", (e) => {
@@ -552,11 +578,13 @@ function md(src) {
       // Replacing a whole file only makes sense for a whole file, not a one-line snippet.
       const whole = { sv: /\bmodule\b[\s\S]*\bendmodule\b/, vhdl: /\bentity\b[\s\S]*\barchitecture\b/i, test: /cocotb/ };
       if (target && !whole[target].test(body)) target = "";
+      if (target === "sv" && /\buvm_pkg\b/.test(body)) target = "uvmsv";  // a UVM testbench, not the design
+      if (/^(python|py)$/.test(lang) && /\bpyuvm\b/.test(body)) target = "uvmpy";
       const id = `cb${md.n = (md.n || 0) + 1}`;
       md.blocks[id] = body;
       const closed = i < parts.length - 1;
       html += `<pre><code>${esc(body)}</code></pre>` + (closed ? `<div class="code-actions">
-        ${target ? `<button class="small" data-apply="${id}" data-target="${target}">Put in ${target === "test" ? "Test" : LANG_NAME[target]} tab</button>` : ""}
+        ${target ? `<button class="small" data-apply="${id}" data-target="${target}">Put in ${{ test: "Test", uvmsv: "UVM (SV)", uvmpy: "UVM (Python)" }[target] || LANG_NAME[target]} tab</button>` : ""}
         <button class="small ghost" data-copy="${id}">Copy</button></div>` : "");
     } else {
       const blocks = esc(part).split(/\n{2,}/);
@@ -622,6 +650,10 @@ async function sendChat(text) {
       const f = await loadFile(pathFor(S.module, t)).catch(() => null);
       if (f && (f.exists || f.dirty)) context.files[pathFor(S.module, t)] = f.content;
     }
+    if (S.tab.startsWith("uvm")) {
+      const f = await loadFile(pathFor(S.module, S.tab)).catch(() => null);
+      if (f) context.files[pathFor(S.module, S.tab)] = f.content;
+    }
     if (S.lastRunLog) { context.log = S.lastRunLog.slice(-20000); context.run_lang = S.lastRunLang; }
   }
   $("btnSend").textContent = "Stop";
@@ -684,13 +716,105 @@ function portTo(to) {
 }
 $("qExplain").addEventListener("click", quickExplain);
 $("qFix").addEventListener("click", quickFix);
-$("qPort").addEventListener("click", () => portTo(S.tab === "vhdl" ? "sv" : "vhdl"));
+$("qPort").addEventListener("click", () => portTo(curLang() === "vhdl" ? "sv" : "vhdl"));
 $("qWrite").addEventListener("click", () => {
   const name = S.module || "my_module";
   $("chatInput").value = `Write a SystemVerilog module named ${name} that ... (describe what it should do, its inputs and outputs).\n` +
     `Also give the matching VHDL version and a cocotb test, each as a complete file.`;
   $("chatInput").focus();
   $("chatInput").setSelectionRange($("chatInput").value.indexOf("..."), $("chatInput").value.indexOf("...") + 3);
+});
+
+// ---------------------------------------------------------------- schematic
+const SCH = { view: "blocks", params: {}, key: "", zoom: 1, w: 0, h: 0, data: null, seq: 0 };
+async function drawSchematic() {
+  const m = S.modules.find((x) => x.name === S.module), box = $("schemBox");
+  if (!m) return;
+  const lang = m[curLang()] ? curLang() : m.sv ? "sv" : "vhdl";
+  S.lastLang = lang;
+  if (SCH.key !== S.module + lang) { SCH.key = S.module + lang; SCH.params = {}; }
+  const mark = (id, v) => document.querySelectorAll(`#${id} button`).forEach((b) => {
+    b.classList.toggle("on", b.dataset.v === v); b.setAttribute("aria-pressed", b.dataset.v === v);
+  });
+  mark("schemLang", lang); mark("schemView", SCH.view);
+  $("schemLang").querySelectorAll("button").forEach((b) => (b.disabled = !m[b.dataset.v]));
+  const seq = ++SCH.seq;
+  box.innerHTML = `<div class="wait">Drawing...</div>`; $("schemNote").textContent = "";
+  let d;
+  try {
+    await saveModule();
+    const q = new URLSearchParams({ module: S.module, lang, view: SCH.view, ...SCH.params });
+    d = await api(`/api/schematic?${q}`);
+  } catch (e) { d = { problem: e.message, params: {}, defaults: {} }; }
+  if (seq !== SCH.seq) return;  // another drawing was asked for meanwhile
+  SCH.data = d;
+  $("schemParams").innerHTML = Object.entries(d.params).map(([k, v]) =>
+    `<label title="Try a small value to get a smaller drawing. Your file is not changed. Default: ${d.defaults[k]}">${esc(k)}
+      <input type="number" min="1" max="999999" value="${v}" data-p="${esc(k)}"></label>`).join("");
+  if (d.problem) { box.innerHTML = `<div class="problem">${esc(d.problem)}</div>`; return; }
+  box.innerHTML = d.svg;
+  const svg = box.querySelector("svg");
+  SCH.w = svg.viewBox.baseVal.width; SCH.h = svg.viewBox.baseVal.height;
+  fitSchematic();
+  $("schemNote").textContent = `${d.summary}.  Thick wires carry several bits. Point at a wire or part for its name` +
+    (lang === "sv" && box.querySelector("[data-src]") ? "; click a part to see its line of code." : ".");
+}
+function zoomTo(z, cx, cy) {
+  const box = $("schemBox"), svg = box.querySelector("svg");
+  if (!svg) return;
+  z = Math.min(4, Math.max(0.05, z));
+  cx ??= box.clientWidth / 2; cy ??= box.clientHeight / 2;
+  const x = (box.scrollLeft + cx) / SCH.zoom, y = (box.scrollTop + cy) / SCH.zoom;
+  SCH.zoom = z;
+  svg.setAttribute("width", SCH.w * z); svg.setAttribute("height", SCH.h * z);
+  box.scrollLeft = x * z - cx; box.scrollTop = y * z - cy;
+}
+function fitSchematic() {
+  const box = $("schemBox");
+  // Never so small that nothing can be read: large drawings start at the left and scroll
+  zoomTo(Math.max(0.7, Math.min(1.3, (box.clientWidth - 6) / SCH.w, (box.clientHeight - 6) / SCH.h)));
+  box.scrollLeft = 0; box.scrollTop = 0;
+}
+$("zoomIn").addEventListener("click", () => zoomTo(SCH.zoom * 1.25));
+$("zoomOut").addEventListener("click", () => zoomTo(SCH.zoom / 1.25));
+$("zoomFit").addEventListener("click", fitSchematic);
+$("schemBox").addEventListener("wheel", (e) => {
+  if (!e.ctrlKey) return;
+  e.preventDefault();
+  const r = $("schemBox").getBoundingClientRect();
+  zoomTo(SCH.zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15), e.clientX - r.left, e.clientY - r.top);
+}, { passive: false });
+{
+  let drag = null;
+  $("schemBox").addEventListener("mousedown", (e) => {
+    const b = $("schemBox");
+    if (e.button === 0) drag = { x: e.clientX, y: e.clientY, l: b.scrollLeft, t: b.scrollTop, moved: false };
+  });
+  window.addEventListener("mousemove", (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y, b = $("schemBox");
+    if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+    if (drag.moved) { b.classList.add("drag"); b.scrollLeft = drag.l - dx; b.scrollTop = drag.t - dy; }
+  });
+  window.addEventListener("mouseup", (e) => {
+    const part = drag && !drag.moved && e.target.closest && e.target.closest("#schemBox [data-src]");
+    drag = null; $("schemBox").classList.remove("drag");
+    if (part) { const [path, line] = part.dataset.src.split(":"); jumpTo(path, +line); }
+  });
+}
+$("schemLang").addEventListener("click", (e) => { if (e.target.dataset.v) { S.lastLang = e.target.dataset.v; updateTabs(); drawSchematic(); } });
+$("schemView").addEventListener("click", (e) => { if (e.target.dataset.v) { SCH.view = e.target.dataset.v; drawSchematic(); } });
+$("schemParams").addEventListener("change", (e) => {
+  if (!e.target.dataset.p) return;
+  if (!/^[1-9]\d{0,5}$/.test(e.target.value)) return toast("Use a whole number, 1 or more.", true);
+  SCH.params[e.target.dataset.p] = e.target.value; drawSchematic();
+});
+$("schemSave").addEventListener("click", () => {
+  if (!SCH.data || !SCH.data.svg) return toast("There is no drawing to save.");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([SCH.data.svg], { type: "image/svg+xml" }));
+  a.download = SCH.data.path.split("/").pop(); a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 });
 
 // ---------------------------------------------------------------- start

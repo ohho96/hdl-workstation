@@ -7,3 +7,4 @@ results.xml
 *.ghw
 *.cf
 errors/
+third_party/

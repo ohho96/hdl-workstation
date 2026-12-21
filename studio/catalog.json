@@ -1,0 +1,24 @@
+{
+  "Beginner": {
+    "seven_seg": "Show a hex digit on a 7-segment display (lookup table)",
+    "ripple_adder": "Add two numbers bit by bit (combinational logic)",
+    "alu": "Small calculator: add, subtract, logic, shifts",
+    "counter": "Count clock cycles with enable (first flip-flops)",
+    "shift_reg": "Shift register with load (parallel to serial and back)"
+  },
+  "Intermediate": {
+    "pwm": "Dim an LED with pulse-width modulation",
+    "edge_detect": "Synchronize an input and detect its edges",
+    "debounce": "Clean up a bouncing push button",
+    "gray_counter": "Count with only one bit changing per step",
+    "lfsr": "Pseudo-random numbers from a shift register",
+    "traffic_light": "Traffic lights for a crossing (state machine with timer)"
+  },
+  "Advanced": {
+    "rr_arbiter": "Share one resource fairly between several users",
+    "sync_fifo": "First-in first-out buffer (memory and pointers)",
+    "uart_tx": "Serial port transmitter",
+    "uart_rx": "Serial port receiver with error detection",
+    "spi_master": "Talk to SPI sensors and flash chips"
+  }
+}

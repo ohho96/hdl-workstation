@@ -6,7 +6,8 @@ needs the random token embedded in the page, so other web pages cannot use it.
 
 What it does
   - edits sv/<m>.sv, vhdl/<m>.vhd and cocotb/test_<m>.py
-  - runs Check (lint), Synthesis, Test, Waveform, and the verified AI fix / translate
+  - runs Check (lint), Synthesis, Test, UVM, Waveform, and the verified AI fix / translate
+  - draws schematics (tools/schematic.py)
   - saves every failure to errors/<id>.md (open errors are marked fixed when the checks pass)
   - AI assistant chat with local Ollama or Claude / OpenAI / Gemini (tools/llm.py)
 """
@@ -30,6 +31,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import ai  # noqa: E402  (conventions, log trimming)
 import llm  # noqa: E402
+import schematic  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "static"
 ERRORS = ROOT / "errors"
@@ -39,7 +41,8 @@ LANGS = {
     "vhdl": {"dir": "vhdl", "ext": ".vhd", "sim": "ghdl", "name": "VHDL", "fence": "vhdl"},
 }
 NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,40}$")
-EDITABLE = re.compile(r"^(sv/[A-Za-z]\w{0,40}\.sv|vhdl/[A-Za-z]\w{0,40}\.vhd|cocotb/test_[A-Za-z]\w{0,40}\.py)$")
+EDITABLE = re.compile(r"^(sv/[A-Za-z]\w{0,40}\.sv|vhdl/[A-Za-z]\w{0,40}\.vhd|cocotb/test_[A-Za-z]\w{0,40}\.py"
+                      r"|uvm/[A-Za-z]\w{0,40}_uvm\.(sv|py))$")
 TOKEN = secrets.token_urlsafe(24)
 WINDOWS = os.name == "nt"
 ENV = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
@@ -64,10 +67,19 @@ def modules() -> list[dict]:
     names = set()
     for lang, d in LANGS.items():
         names |= {p.stem for p in (ROOT / d["dir"]).glob(f"*{d['ext']}") if not p.stem.startswith("tb_")}
+    try:  # level -> {module: one-line description}, in learning order
+        catalog = json.loads((STATIC.parent / "catalog.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        catalog = {}
+    info = {n: (level, about) for level, group in catalog.items() for n, about in group.items()}
+    order = {n: i for i, n in enumerate(info)}  # the user's own modules come first, by name
     return [{"name": n,
+             "level": info.get(n, ("My modules", ""))[0], "about": info.get(n, ("", ""))[1],
              "sv": (ROOT / "sv" / f"{n}.sv").exists(),
              "vhdl": (ROOT / "vhdl" / f"{n}.vhd").exists(),
-             "test": (ROOT / "cocotb" / f"test_{n}.py").exists()} for n in sorted(names)]
+             "uvmsv": (ROOT / "uvm" / f"{n}_uvm.sv").exists(),
+             "uvmpy": (ROOT / "uvm" / f"{n}_uvm.py").exists(),
+             "test": (ROOT / "cocotb" / f"test_{n}.py").exists()} for n in sorted(names, key=lambda n: (order.get(n, -1), n))]
 
 
 def rtl(module: str, lang: str) -> Path:
@@ -76,6 +88,7 @@ def rtl(module: str, lang: str) -> Path:
 
 # ---------------------------------------------------------------- saved errors
 
+FLAVOR_SV = ": SystemVerilog UVM ="  # in the heading tools/uvm.py prints
 ERR_LINE = re.compile(r"%Error|error:|Error:|ERROR|AssertionError|FAIL\b|latch|Traceback", re.I)
 INDEX_LOCK = threading.Lock()
 
@@ -92,7 +105,7 @@ def save_index(items: list[dict]) -> None:
     (ERRORS / "index.json").write_text(json.dumps(items, indent=2), encoding="utf-8")
 
 
-SUMMARY_ORDER = [r"AssertionError: .+", r"%Error.+", r"\berror:.+", r"ERROR:.+", r"[Ll]atch.+",
+SUMMARY_ORDER = [r"AssertionError: .+", r"UVM_(?:ERROR|FATAL) (?!:).+", r"%Error.+", r"\berror:.+", r"ERROR:.+", r"[Ll]atch.+",
                  r"\w+Error: .+", r"\bFAIL\b.+"]
 
 
@@ -126,7 +139,13 @@ def save_error(module: str, lang: str, stage: str, log: str) -> str:
                      "first_seen": now, "last_seen": now, "count": 1}
             items.insert(0, entry)
         save_index(items)
-    files = [rtl(module, lang)] + [ROOT / "cocotb" / f"test_{module}.py"]
+    if stage == "UVM test":  # the log names the testbench that ran
+        tests = [ROOT / "uvm" / f"{module}_uvm.{'sv' if FLAVOR_SV in log else 'py'}"]
+        redo = f"uvm MODS={module}"
+    else:
+        tests = [ROOT / "cocotb" / f"test_{module}.py"]
+        redo = f"{'lint' if stage == 'Check' else 'cocotb-' + lang if stage == 'Test' else 'synth'} MODS={module}"
+    files = [rtl(module, lang), *tests]
     src = ""
     for f in files:
         if f.exists():
@@ -143,7 +162,7 @@ def save_error(module: str, lang: str, stage: str, log: str) -> str:
 | Summary | `{summary.replace('|', '/')}` |
 
 To fix it later with Claude Code, ask: *Fix the saved error in errors/{entry['id']}.md*.
-To reproduce: `hdl.cmd {'lint' if stage == 'Check' else 'cocotb-' + lang if stage == 'Test' else 'synth'} MODS={module}`
+To reproduce: `hdl.cmd {redo}`
 
 ## Tool output (trimmed)
 
@@ -223,6 +242,7 @@ class Job:
 
 JOBS: dict[str, Job] = {}
 TOOL_LOCK = threading.Lock()
+SCHEMATIC_LOCK = threading.Lock()
 TOOL_JOB: list[Job | None] = [None]
 
 
@@ -261,6 +281,14 @@ def steps_for(req: dict) -> tuple[str, str | None, list[tuple[str, list[str]]]]:
             else ["ghdl", "-s", "--std=08", path])
     synth = [PY, "tools/synth.py", module, "--lang", lang]
     test = [PY, "cocotb/run.py", LANGS[lang]["sim"], module]
+    if action == "uvm":
+        flavor = req.get("flavor")
+        if flavor not in ("sv", "py"):
+            raise ValueError("bad UVM flavor")
+        if not (ROOT / "uvm" / f"{module}_uvm.{flavor}").exists():
+            raise ValueError(f"{module} has no UVM testbench of this kind")
+        return module, lang, [("UVM test", [PY, "tools/uvm.py", "run", module, "--flavor",
+                                            "sv" if flavor == "sv" else f"py-{lang}"])]
     if action in ("test", "wave") and not has_test:
         raise ValueError(f"{module} has no test (cocotb/test_{module}.py)")
     table = {
@@ -280,6 +308,7 @@ EXPLAIN = {
     "Check": "Check reads your code for mistakes (syntax, widths, unused or undriven signals) without running it.",
     "Synthesis": "Synthesis turns the code into real hardware (flip-flops and logic) and checks for latches.",
     "Test": "Test simulates the module and compares its outputs against the expected values.",
+    "UVM test": "Runs the UVM testbench: random transactions, a scoreboard that checks them, and coverage.",
     "Create module": "Creates the SystemVerilog file, the VHDL file and a test that already pass.",
 }
 
@@ -299,7 +328,7 @@ def tool_job(job: Job, steps: list[tuple[str, list[str]]], action: str) -> None:
             job.stages[i]["state"] = "ok" if ok else ("cancelled" if job.cancelled else "fail")
             if not ok:
                 job.ok = False
-                if not job.cancelled and name in ("Check", "Synthesis", "Test") and job.module:
+                if not job.cancelled and name in ("Check", "Synthesis", "Test", "UVM test") and job.module:
                     job.error_id = save_error(job.module, job.lang, name, out)
                     job.write(f"\n[Saved to the Errors list as {job.error_id}]\n")
                 break
@@ -465,6 +494,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 f = ROOT / path
                 return self._json({"path": path, "exists": f.exists(),
                                    "content": f.read_text(encoding="utf-8") if f.exists() else ""})
+            if url.path == "/api/schematic":
+                module, lang, view = q.get("module", ""), q.get("lang", "sv"), q.get("view", "blocks")
+                if not NAME.match(module) or lang not in LANGS or view not in ("blocks", "gates"):
+                    return self._json({"error": "bad schematic request"}, 400)
+                known = schematic.parameters(module, lang)
+                params = {k: int(q[k]) for k in known if re.fullmatch(r"\d{1,6}", q.get(k, "")) and int(q[k]) != known[k]}
+                try:
+                    with SCHEMATIC_LOCK:
+                        path, text = schematic.make(module, lang, view, params)
+                        svg = path.read_text(encoding="utf-8")
+                    return self._json({"svg": svg, "summary": text, "params": known | params, "defaults": known,
+                                       "path": path.relative_to(ROOT).as_posix()})
+                except schematic.SchematicError as exc:
+                    return self._json({"problem": str(exc), "params": known | params, "defaults": known})
             if url.path == "/api/job":
                 job = JOBS.get(q.get("id", ""))
                 return self._json(job.view(int(q.get("since", 0))) if job else {"error": "no such job"},

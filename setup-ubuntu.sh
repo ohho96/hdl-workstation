@@ -4,7 +4,7 @@
 #   bash setup-ubuntu.sh            install tools, create .venv, add a menu entry, run a quick check
 #   bash setup-ubuntu.sh --update   also upgrade the tools
 #
-# Installs with apt (asks for your password once): verilator, iverilog, ghdl, yosys, gtkwave,
+# Installs with apt (asks for your password once): verilator, iverilog, ghdl, yosys, gtkwave, z3,
 # python3-venv, make, g++. Ubuntu 22.04's Verilator (4.038) is too old for the native Verilator
 # simulation; everything else works there.
 set -euo pipefail
@@ -24,7 +24,7 @@ fi
 . /etc/os-release 2>/dev/null && echo "  $PRETTY_NAME"
 
 step "HDL tools (apt; skips ones already installed)"
-PKGS=(verilator iverilog ghdl yosys gtkwave python3 python3-venv python3-pip make g++)
+PKGS=(verilator iverilog ghdl yosys gtkwave z3 python3 python3-venv python3-pip make g++)
 MISSING=()
 for p in "${PKGS[@]}"; do dpkg -s "$p" >/dev/null 2>&1 || MISSING+=("$p"); done
 if [[ ${#MISSING[@]} -gt 0 || "${1:-}" == "--update" ]]; then
@@ -47,6 +47,9 @@ fi
 step "Python packages (.venv)"
 [[ -x .venv/bin/python ]] || python3 -m venv .venv
 .venv/bin/python -m pip install --quiet --disable-pip-version-check -r requirements.txt
+
+step "UVM library for the UVM examples"
+.venv/bin/python tools/uvm.py fetch || warn "Could not download it now; 'make uvm' will try again."
 
 step "Tool versions"
 verilator --version; yosys -V; iverilog -V 2>&1 | sed -n 1p; ghdl --version | sed -n 1p

@@ -4,17 +4,31 @@ Open-source simulation setup on native Windows through MSYS2 (UCRT64), with a sm
 
 ## Module library
 
+Sixteen examples in learning order. HDL Studio groups them the same way (`studio/catalog.json`).
+
 | Module | What it is | What the test checks |
 |---|---|---|
-| `counter` | Up-counter with enable and a wrap pulse | Matches a model under random enable, reset mid-count |
+| **Beginner** | | |
+| `seven_seg` | Hex digit to 7-segment display | All 16 digits against a list of lit segments |
+| `ripple_adder` | Adder built from a chain of full adders | Every input combination at 4 bits |
 | `alu` | Combinational ALU: ADD, SUB, AND, OR, XOR, SLT, SHL, SHR, plus zero/carry flags | Every op on corner operands (0, 1, max, sign bit), 2,000 random vectors |
-| `sync_fifo` | Single-clock FIFO, first-word fall-through | Random traffic vs. a queue model; must reach full, empty, overflow and underflow attempts; reset with data inside |
-| `lfsr` | 8-bit maximal-length LFSR with load | Matches a model each step, visits all 255 states, load and hold |
+| `counter` | Up-counter with enable and a wrap pulse | Matches a model under random enable, reset mid-count |
+| `shift_reg` | Shift register with parallel load | A byte out and a byte in at the same time; random load/shift against a model |
+| **Intermediate** | | |
+| `pwm` | Pulse-width modulator (LED dimmer) | Measures every duty value; duty changes mid-period never disturb the pulse |
 | `edge_detect` | 2-flop synchronizer plus rise/fall pulses | 100 input changes at random sub-clock times give exactly one pulse each; latency is 2 cycles |
+| `debounce` | Push-button debouncer | Random bounces are ignored; the output changes once, on the exact cycle |
+| `gray_counter` | Counter with a Gray-code output | Exactly one bit changes per step; all codes are visited |
+| `lfsr` | 8-bit maximal-length LFSR with load | Matches a model each step, visits all 255 states, load and hold |
+| `traffic_light` | Traffic lights for a crossing: FSM with a timer | Exact sequence and durations; the two roads never both leave red |
+| **Advanced** | | |
+| `rr_arbiter` | Round-robin arbiter | Random requests against a model; nobody waits more than N-1 cycles |
+| `sync_fifo` | Single-clock FIFO, first-word fall-through | Random traffic vs. a queue model; must reach full, empty, overflow and underflow attempts; reset with data inside |
 | `uart_tx` | UART transmitter, 8N1 | A Python receiver decodes every frame; back-to-back frames; frame lasts exactly 10 bit times |
 | `uart_rx` | UART receiver, 8N1, framing-error detect | A Python transmitter sends back-to-back bytes; a bad stop bit raises `rx_err` and recovers; a short glitch is ignored |
+| `spi_master` | SPI master, mode 0, 8 bits | A Python SPI device swaps bytes with it; checks `sclk`/`cs_n` cycle by cycle |
 
-The bigger blocks (FIFO, UART) use two-process FSMs and have the design notes (interface, FSM, CDC) in their file headers. `counter` also has native self-checking testbenches in each language (`sv/tb_counter.sv`, `vhdl/tb_counter.vhd`) as examples of a testbench without cocotb.
+The bigger blocks (UART, SPI, traffic light) use two-process FSMs and have the design notes (interface, FSM, CDC) in their file headers. `counter` also has native self-checking testbenches in each language (`sv/tb_counter.sv`, `vhdl/tb_counter.vhd`) as examples of a testbench without cocotb.
 
 ## Installed tools
 
@@ -40,6 +54,8 @@ Everything lives in `C:\msys64`. Tools run from the **MSYS2 UCRT64** shell (Star
 |---|---|
 | **Modules** (left) | Your designs. **+ New** creates a module that already works, in both languages, with a test. A dot shows the last result: green passed, red failed. |
 | **Editor** (middle) | Tabs for the SystemVerilog file, the VHDL file and the test, with syntax colours. **Ctrl+S** saves. |
+| **Schematic** (tab) | Draws the circuit your code describes. See [Schematics](#schematics). |
+| **UVM (SV)**, **UVM (Python)** (tabs) | The UVM testbenches, for modules that have them (`alu`, `sync_fifo`). **▶ Run** on these tabs, or the **UVM** button, runs them. See [UVM examples](#uvm-examples). |
 | **Run buttons** (top) | **▶ Run** (Ctrl+Enter) saves, then runs Check → Synthesize → Test, and stops at the first failure. Each step can also run on its own. **Waveform** runs the test and opens GTKWave. |
 | **Output** (bottom) | What the tools printed. Red `file:line` links jump to the line, and failing lines are marked in the editor. |
 | **AI assistant** (right) | Chat about your code. **Explain the error**, **Fix it (verified)** (the change is kept only if all three steps pass), **Translate** to the other language (verified the same way), and **Write code for me**. Complete files in a reply get a **Put in tab** button. |
@@ -85,6 +101,8 @@ Use `hdl <target>` from any terminal in this folder (`hdl.cmd`). `.\hdl.ps1` doe
 .\hdl.ps1 cocotb-vhdl MODS=uart_rx # one module, one language
 .\hdl.ps1 cocotb MODS="alu lfsr"   # a few modules
 .\hdl.ps1 synth                    # latch check + FF/LUT estimate, both languages
+.\hdl.ps1 schematic MOD=debounce    # draw the circuit (add VIEW=gates for gates)
+.\hdl.ps1 uvm MODS=alu             # UVM testbenches, SystemVerilog and Python
 .\hdl.ps1 regress SEEDS=50         # 50 fresh random seeds per module, both languages
 .\hdl.ps1 cocotb-sv MODS=sync_fifo SEED=1367781027   # replay one seed
 .\hdl.ps1 wave MOD=uart_tx         # GTKWave, signals already shown (runs the test if needed)
@@ -115,6 +133,41 @@ Each cocotb run ends with a per-module summary table. Any failure makes the comm
 Modules are synthesized with their HDL default parameters (e.g. FIFO DEPTH=16), not the test values. Netlists and logs go in `build/synth/<lang>/`.
 
 **Waveforms.** `wave` loads `tools/gtkwave_top.tcl`, which adds the top module's signals (clock and reset first), rejoins the buses that GHDL dumps as single bits, hides parameters, and zooms to fit.
+
+## Schematics
+
+The **Schematic** tab in HDL Studio (or `hdl schematic MOD=debounce`) draws any module, from either language:
+
+- **Blocks** shows what the code describes: registers, adders, comparators, multiplexers, memories.
+- **Gates** shows what synthesis makes of it: AND, OR, XOR, NOT, MUX and flip-flops.
+
+Signals run left to right. Thick wires are buses, with their width next to them. Clock and reset are written on the registers instead of being wired. Point at a wire or part for its name; in the SystemVerilog view, click a part to jump to the line that made it. Drag to move, Ctrl+wheel to zoom.
+
+Gate drawings grow quickly with width. Set a small value in the parameter boxes (for example `WIDTH` 2 on `ripple_adder`) to get one you can follow; your file isn't changed. **Save SVG** saves the picture. On the command line: `hdl schematic MOD=ripple_adder VIEW=gates PARAM=WIDTH=2`, written to `build/schematic/`.
+
+`tools/schematic.py` does the drawing itself from the Yosys netlist, so nothing extra is installed. Drawings over 700 cells are refused, because nobody could read them.
+
+## UVM examples
+
+UVM is the standard way companies build testbenches for large chips. There are two examples, each in two versions with the same structure, so you can compare them side by side:
+
+| | `alu` (start here) | `sync_fifo` |
+|---|---|---|
+| **Shows** | Sequence, driver, monitor, agent, scoreboard, coverage, factory override | Two agents, virtual sequence, scoreboard with memory, reset in the middle |
+| **SystemVerilog** | `uvm/alu_uvm.sv` | `uvm/sync_fifo_uvm.sv` |
+| **Python** (pyuvm) | `uvm/alu_uvm.py` | `uvm/sync_fifo_uvm.py` |
+
+- The **SystemVerilog** version uses the official Accellera UVM 2020.3.1 library and runs on Verilator. Building takes about half a minute; after that, a rerun without changes starts at once.
+- The **Python** version uses [pyuvm](https://github.com/pyuvm/pyuvm) on cocotb. It starts in seconds and tests the VHDL design too.
+
+```powershell
+.\hdl.ps1 uvm                              # all of them
+.\hdl.ps1 uvm MODS=alu FLAVOR=sv SEED=42   # FLAVOR: sv, py-sv or py-vhdl
+```
+
+To write your own, copy `uvm/alu_uvm.sv` to `uvm/<module>_uvm.sv` (or the `.py` file). Classes named `*_test` are run automatically.
+
+`setup` downloads the library (0.7 MB, checked against a fixed checksum) into `third_party/`, which isn't uploaded to GitHub, and installs the Z3 solver, which `randomize()` with constraints needs. UVM support in Verilator is recent: this was tested with 5.054 on Windows. The version in Ubuntu 24.04 (5.020) is probably too old for the SystemVerilog version; the Python version doesn't need Verilator.
 
 ## AI from the command line
 
@@ -181,11 +234,16 @@ cocotb/run.py            runner: python cocotb/run.py icarus|ghdl [modules] [--s
 cocotb/new_module.py     module scaffold
 tools/gtkwave_top.tcl    GTKWave startup script
 tools/synth.py           Yosys synthesis check
+tools/schematic.py       schematic drawings (Yosys netlist to SVG)
+tools/uvm.py             UVM runner and library download
 tools/ai.py              AI fix / port, verified by the tools
 tools/llm.py             one interface to Ollama, Claude, OpenAI, Gemini
 studio/                  HDL Studio app (server.py + static/ page)
 studio.cmd               double-click to start HDL Studio
 errors/                  saved failures (local only)
+uvm/<module>_uvm.sv      UVM testbench, SystemVerilog
+uvm/<module>_uvm.py      UVM testbench, Python (pyuvm)
+third_party/             UVM library (downloaded, not in git)
 sv/tb_counter.sv         native SV testbench example (reference model, scoreboard, SVA)
 vhdl/tb_counter.vhd      native VHDL testbench example
 setup.ps1, requirements.txt   reinstall the toolchain
@@ -203,8 +261,8 @@ Makefile, hdl.cmd, hdl.ps1   targets / launchers (hdl.cmd works in any terminal)
 ## Limits
 
 - **No mixed-language simulation.** SV and VHDL simulate separately. For mixed designs, use a vendor simulator (AMD Vivado xsim, or Questa-Intel FPGA Starter).
-- **Partial SV support.** Icarus doesn't support concurrent SVA, so assertions (in `tb_counter.sv` and `sync_fifo.sv`) are skipped under `__ICARUS__`. Verilator checks them in `sim-sv-verilator` and lints them in every module. Yosys's open-source parser doesn't accept concurrent SVA either, so they're also wrapped in `` `ifndef SYNTHESIS ``. Icarus also rejects `?:` between enum values, so the FSMs use `if`/`else` there. Neither tool supports full UVM-style class-based verification.
-- **cocotb runs on Icarus and GHDL only.** cocotb 2.1 doesn't build its Verilator library on Windows, so Verilator runs only the native `tb_counter` testbench. This means the FIFO's SVA assertions are linted but never run. The cocotb FIFO test checks the same rules (count never exceeds DEPTH, full and empty are never both high) through its model.
+- **Partial SV support.** Icarus doesn't support concurrent SVA, so assertions (in `tb_counter.sv` and `sync_fifo.sv`) are skipped under `__ICARUS__`. Verilator checks them in `sim-sv-verilator` and lints them in every module. Yosys's open-source parser doesn't accept concurrent SVA either, so they're also wrapped in `` `ifndef SYNTHESIS ``. Icarus also rejects `?:` between enum values, so the FSMs use `if`/`else` there, and it can't run UVM: the SystemVerilog UVM examples use Verilator.
+- **cocotb runs on Icarus and GHDL only.** cocotb 2.1 doesn't build its Verilator library on Windows, so Verilator runs only the native `tb_counter` testbench and the SystemVerilog UVM examples. The FIFO's SVA assertions therefore run only in its UVM test (`hdl uvm MODS=sync_fifo`). The cocotb FIFO test checks the same rules (count never exceeds DEPTH, full and empty are never both high) through its model.
 - **No NVC or Surfer.** They aren't in MSYS2 or winget. You can install them from their own release pages.
 
 ## License

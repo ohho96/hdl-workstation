@@ -50,14 +50,16 @@ def setup_env(sim: str) -> None:
     os.environ["PATH"] = os.pathsep.join([*dll_dirs, os.environ["PATH"]])
 
 
-def run_module(sim: str, module: str, params: dict[str, int]) -> tuple[int, int]:
+def run_module(sim: str, module: str, params: dict[str, int], test_module: str | None = None,
+               build_root: str = "cocotb") -> tuple[int, int]:
+    """Build and test one module. tools/uvm.py passes its own test module and build folder."""
     folder, ext = SIMS[sim]
     source = ROOT / folder / f"{module}{ext}"
     for name, value in params.items():
         os.environ[f"PARAM_{name}"] = str(value)
 
     runner = get_runner(sim)
-    build_dir = ROOT / "build" / f"cocotb_{sim}" / module
+    build_dir = ROOT / "build" / f"{build_root}_{sim}" / module
     if sim == "ghdl":
         runner.build(sources=[source], hdl_toplevel=module, build_args=["--std=08"],
                      build_dir=build_dir, always=True)
@@ -71,7 +73,7 @@ def run_module(sim: str, module: str, params: dict[str, int]) -> tuple[int, int]
         test_kwargs = {"waves": True}
 
     # Run from build_dir: GHDL (LLVM backend) looks for the elaborated exe in the cwd.
-    results = runner.test(hdl_toplevel=module, test_module=f"test_{module}",
+    results = runner.test(hdl_toplevel=module, test_module=test_module or f"test_{module}",
                           test_dir=build_dir, build_dir=build_dir, **test_kwargs)
     for name in params:
         os.environ.pop(f"PARAM_{name}", None)
