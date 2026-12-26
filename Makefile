@@ -35,7 +35,7 @@ LANG  ?= sv
 SEED_ARG := $(if $(SEED),--seed $(SEED))
 
 .PHONY: all help lint sim-sv-icarus sim-sv-verilator sim-vhdl cocotb cocotb-sv cocotb-vhdl \
-        regress synth schematic uvm uvm-fetch new studio ai-status ai-fix ai-port wave wave-sv wave-vhdl clean
+        regress synth coverage schematic uvm uvm-fetch new studio ai-status ai-fix ai-port wave wave-sv wave-vhdl clean
 
 all: lint synth sim-sv-icarus sim-sv-verilator sim-vhdl cocotb
 
@@ -48,6 +48,7 @@ help:
 	@echo "  cocotb-sv      SV only                                    [MODS= SEED=]"
 	@echo "  cocotb-vhdl    VHDL only                                  [MODS= SEED=]"
 	@echo "  synth          Yosys: latch check + FF/LUT estimate, SV and VHDL [MODS=]"
+	@echo "  coverage       run the test, then show what it exercised     MOD=... [LANG=vhdl]"
 	@echo "  schematic      draw the circuit as an SVG file            MOD=... [LANG=vhdl VIEW=gates PARAM=WIDTH=2]"
 	@echo "  uvm            UVM testbenches (SystemVerilog and Python) [MODS= FLAVOR=sv|py-sv|py-vhdl SEED=]"
 	@echo "  regress        random-seed regression, both languages     [MODS= SEEDS=]"
@@ -91,6 +92,11 @@ cocotb-vhdl:
 
 synth:
 	$(PY) tools/synth.py $(MODS)
+
+coverage:
+	@test -n "$(MOD)" || { echo "usage: make coverage MOD=uart_tx [LANG=vhdl]"; exit 2; }
+	$(PY) cocotb/run.py $(if $(filter vhdl,$(LANG)),ghdl,icarus) $(MOD)
+	$(PY) tools/coverage.py $(MOD) --lang $(if $(filter vhdl,$(LANG)),vhdl,sv)
 
 VIEW ?= blocks
 schematic:

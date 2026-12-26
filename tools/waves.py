@@ -70,12 +70,13 @@ BIT = {"0": "0", "1": "1", "x": "x", "X": "x", "z": "z", "Z": "z", "U": "x", "W"
 
 
 class Sig:
-    __slots__ = ("scope", "name", "width", "kind", "changes", "enum")
+    __slots__ = ("scope", "name", "width", "kind", "changes", "enum", "etype")
 
     def __init__(self, scope: str, name: str, width: int, kind: str = "bits"):
         self.scope, self.name, self.width, self.kind = scope, name, width, kind
         self.changes: list[list] = []
-        self.enum: dict[str, str] | None = None
+        self.enum: dict[int, str] | None = None    # every state of an enum type, when known
+        self.etype = ""
 
     def add(self, t: int, v: str) -> None:
         if self.changes and self.changes[-1][1] == v:
@@ -119,9 +120,8 @@ def read_vcd(text: str) -> tuple[list[Sig], int]:
         elif kw == "var":
             f = body.split()
             vtype, width, ident, name = f[0], int(f[1]), f[2], f[3]
-            if vtype == "parameter":
-                continue
-            kind = "real" if vtype in ("real", "realtime") else ("int" if vtype == "integer" else "bits")
+            kind = ("param" if vtype == "parameter" else "real" if vtype in ("real", "realtime")
+                    else "int" if vtype == "integer" else "bits")
             s = Sig(".".join(scope), name, width, kind)
             sigs.append(s)
             by_id.setdefault(ident, []).append(s)
@@ -180,6 +180,7 @@ def read_ghw(path: Path) -> tuple[list[Sig], int]:
             scope = ".".join(n for _, n in stack)
             if count == 1:
                 s = Sig(scope, name, 1, "auto")     # bit, enum or integer: decided by its values
+                s.etype = typ.strip()
             else:
                 r = RANGE.findall(typ)
                 if len(r) != 1 or abs(int(r[0][0]) - int(r[0][2])) + 1 != count:
@@ -238,9 +239,14 @@ def read_ghw(path: Path) -> tuple[list[Sig], int]:
             dirty.add(s)
     flush()
     p.wait()
+    types = {name: [v.strip() for v in body.split(",")]
+             for name, body in re.findall(r"type\s+(\w+)\s+is\s+\(([^)]*)\);", run_text([exe, "-t", str(path)]))
+             if "'" not in body}
     for s in sigs:
         if s.kind == "auto":
             s.kind = "bits"
+        if s.kind == "enum" and s.etype in types:
+            s.enum = dict(enumerate(types[s.etype]))
     return sigs, t
 
 
@@ -298,10 +304,11 @@ def load(module: str, src: str | None = None) -> dict:
         sigs, end = read_vcd(run_text([tool("fst2vcd"), str(path)]))
     else:
         sigs, end = read_vcd(path.read_text(encoding="utf-8", errors="replace"))
-    # Hide simulator and UVM internals.
+    # Hide simulator and UVM internals. Parameters are kept apart (Verilator dumps them as signals).
     sigs = [s for s in sigs if not re.search(r"(^|\.)(\$unit|uvm_pkg[^.]*|cocotb_iverilog_dump)($|\.)", s.scope)
-            and "__V" not in s.name and s.changes
-            and not (s.name.isupper() and len(s.changes) == 1)]   # Verilator dumps parameters too
+            and "__V" not in s.name and s.changes]
+    consts = [s for s in sigs if s.kind == "param" or (s.name.isupper() and len(s.changes) == 1)]
+    sigs = [s for s in sigs if s not in consts]
     enums = sv_enums(module) if path.suffix != ".ghw" else {}
     for s in sigs:
         if s.name in enums and s.kind == "bits":
@@ -309,6 +316,11 @@ def load(module: str, src: str | None = None) -> dict:
             s.enum = enums[s.name]
             for c in s.changes:
                 c[1] = s.enum.get(int(c[1], 2), c[1]) if set(c[1]) <= {"0", "1"} else c[1]
+    params = {}
+    for s in consts:
+        v = str(s.changes[-1][1])
+        if set(v) <= {"0", "1"} and v:
+            params[(s.scope, s.name)] = int(v, 2)
     # Show the design's own signals first: the scope named after the module, or the DUT.
     scopes = list(dict.fromkeys(s.scope for s in sigs))
     main = next((sc for sc in scopes if sc.split(".")[-1] in (module, "dut")), scopes[0] if scopes else "")
@@ -318,8 +330,9 @@ def load(module: str, src: str | None = None) -> dict:
     data = {
         "source": pick["id"], "label": pick["label"], "file": pick["path"], "sources": found,
         "end": end, "main": main,
+        "params": {n: v for (sc, n), v in params.items() if sc == main},
         "signals": [{"scope": s.scope, "name": s.name, "width": s.width, "kind": s.kind,
-                     "changes": s.changes} for s in sigs],
+                     "changes": s.changes, **({"states": list(s.enum.values())} if s.enum else {})} for s in sigs],
         "default": default,
     }
     CACHE[key] = (pick["mtime"], data)

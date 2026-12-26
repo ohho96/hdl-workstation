@@ -5,7 +5,7 @@ const $ = (id) => document.getElementById(id);
 const TOKEN = document.querySelector('meta[name="studio-token"]').content;
 const LINE_H = 20;
 const S = {
-  modules: [], module: null, tab: "sv", files: {}, problems: [], status: {},
+  modules: [], module: null, tab: "sv", files: {}, problems: [], status: {}, cov: {},
   ai: null, busy: null, outRaw: "", lastRunLog: "", chat: [], chatJob: null, filter: "",
 };
 const TAB_LANG = { sv: "sv", vhdl: "vhdl", test: "py", uvmsv: "sv", uvmpy: "py" };
@@ -130,9 +130,17 @@ function paint() {
   const path = pathFor(S.module, S.tab);
   const errs = {};
   for (const p of S.problems) if (p.path === path) (errs[p.line] ||= []).push(p.msg);
+  // Coverage colours, only while the file is as it was measured (edits move the lines).
+  const cov = S.cov[path], lc = cov && cov.lines && !f.dirty && !cov.stale && !cov.hidden ? cov : null;
   let g = "";
   for (let i = 1; i <= n; i++) {
-    g += errs[i] ? `<div class="err" title="${esc(errs[i].join("\n"))}">${i}</div>` : `<div>${i}</div>`;
+    if (errs[i]) { g += `<div class="err" title="${esc(errs[i].join("\n"))}">${i}</div>`; continue; }
+    const c = lc && lc.lines[i], br = lc && lc.branches[i];
+    if (c === undefined || c === null) { g += `<div>${i}</div>`; continue; }
+    const part = c && br && br.some((x) => !x) && br.some((x) => x);
+    const tip = !c ? "Never ran in the test" : part ? `Ran ${c} times, but a branch or condition here only went one way`
+      : `Ran ${c} time${c === 1 ? "" : "s"}`;
+    g += `<div class="${!c ? "cov-miss" : part ? "cov-part" : "cov-hit"}" title="${tip}">${i}</div>`;
   }
   gutter.innerHTML = g + "<div></div>";
   syncScroll();
@@ -230,6 +238,7 @@ async function switchTab(tab) {
   if (tab === "schem") { renderEditor(); updateSaveState(); if (S.module) await drawSchematic(); return; }
   if (tab === "waves") { renderEditor(); updateSaveState(); if (S.module) await drawWaves(); return; }
   if (S.module) await loadFile(pathFor(S.module, tab));
+  if (S.module && (tab === "sv" || tab === "vhdl") && !(pathFor(S.module, tab) in S.cov)) loadCoverage(S.module, tab);
   renderEditor(); updateSaveState();
   code.scrollTop = 0; syncScroll();
 }
@@ -342,7 +351,7 @@ function renderStages(stages) {
 }
 
 // ---------------------------------------------------------------- running
-const RUN_BUTTONS = ["btnRun", "btnCheck", "btnSynth", "btnTest", "btnUvm", "btnWave", "qFix", "qPort", "btnNew"];
+const RUN_BUTTONS = ["btnRun", "btnCheck", "btnSynth", "btnTest", "btnUvm", "btnWave", "btnCov", "qFix", "qPort", "btnNew"];
 function setBusy(job) {
   S.busy = job;
   RUN_BUTTONS.forEach((id) => ($(id).disabled = !!job));
@@ -357,7 +366,7 @@ async function runAction(action, extra = {}) {
     const { job } = await api("/api/run", { action, module: S.module, lang, ...extra });
     setBusy(job);
     S.outRaw = ""; S.problems = []; paint();
-    const title = { run: "Run", check: "Check", synth: "Synthesis", test: "Test", uvm: "UVM test", wave: "Waveform", fix: "AI fix", port: "AI translate", new: "New module" }[action];
+    const title = { run: "Run", check: "Check", synth: "Synthesis", test: "Test", uvm: "UVM test", wave: "Waveform", coverage: "Coverage", fix: "AI fix", port: "AI translate", new: "New module" }[action];
     S.outRaw = `${title}: ${extra.name || S.module}${action === "new" ? "" : ` (${LANG_NAME[lang]})`}\n`;
     renderOutput();
     let since = 0, j;
@@ -388,7 +397,8 @@ function finishRun(action, lang, j, extra) {
   const failAt = waveSrc && !j.ok ? failureTime(S.outRaw) : null;
   if (waveSrc && S.tab === "waves") showWaves(waveSrc, failAt);
   else if (action === "wave" && waveSrc) showWaves(waveSrc, failAt);
-  if (["run", "check", "synth", "test", "uvm", "wave"].includes(action)) {
+  if (action === "coverage" && j.ok) { renderOutput(""); showCoverage(S.module, lang, true); renderModules(); return; }
+  if (["run", "check", "synth", "test", "uvm", "wave", "coverage"].includes(action)) {
     S.status[S.module] = j.ok ? "ok" : "fail";
     if (j.ok) {
       banner = `<div class="banner ok">✓ ${action === "run" ? "All steps passed." : "Passed."}${j.resolved ? ` ${j.resolved} saved error(s) marked fixed.` : ""}</div>`;
@@ -430,6 +440,7 @@ $("btnCheck").addEventListener("click", () => runAction("check"));
 $("btnSynth").addEventListener("click", () => runAction("synth"));
 $("btnTest").addEventListener("click", () => runAction("test"));
 $("btnWave").addEventListener("click", () => runAction("wave"));
+$("btnCov").addEventListener("click", () => runAction("coverage"));
 $("btnStop").addEventListener("click", () => S.busy && api("/api/cancel", { job: S.busy }));
 $("btnSave").addEventListener("click", () => saveModule().then(() => toast("Saved")).catch((e) => toast(e.message, true)));
 document.addEventListener("keydown", (e) => {
@@ -734,6 +745,59 @@ $("qWrite").addEventListener("click", () => {
   $("chatInput").focus();
   $("chatInput").setSelectionRange($("chatInput").value.indexOf("..."), $("chatInput").value.indexOf("...") + 3);
 });
+
+// ---------------------------------------------------------------- coverage
+async function loadCoverage(module, lang) {
+  const path = pathFor(module, lang);
+  S.cov[path] = null;
+  const d = await api(`/api/coverage?module=${module}&lang=${lang}`).catch(() => null);
+  if (!d || d.none) return null;
+  S.cov[path] = d;
+  if (S.module === module && pathFor(S.module, S.tab) === path) paint();
+  return d;
+}
+const pctTxt = (v) => (v == null ? "–" : `${v}%`);
+function covLevel(v) { return v == null ? "" : v >= 95 ? "good" : v >= 75 ? "fair" : "poor"; }
+// After a coverage run: colour the editor and summarise what the test never exercised.
+async function showCoverage(module, lang, fromRun) {
+  const d = await loadCoverage(module, lang);
+  if (!d) return;
+  if (fromRun && S.tab !== lang && S.module === module) await switchTab(lang);
+  const s = d.summary, file = d.file;
+  const tiles = [["lines", "Lines run"], ["branches", "Branches and conditions"], ["toggle", "Bits toggled"], ["states", "States visited"]]
+    .filter(([k]) => k in s && s[k] != null)
+    .map(([k, label]) => `<div class="cov-tile ${covLevel(s[k])}"><b>${pctTxt(s[k])}</b><span>${label}</span></div>`).join("");
+  const src = (S.files[file] && S.files[file].content || "").split("\n");
+  const miss = d.lines ? Object.entries(d.lines).filter(([, c]) => !c).map(([n]) => +n) : [];
+  const part = d.branches ? Object.entries(d.branches).filter(([, v]) => v.some((x) => !x) && v.some((x) => x)).map(([n]) => +n) : [];
+  const item = (n, why) => `<li><a class="loc" data-path="${file}" data-line="${n}">${esc(file)}:${n}</a> <code>${esc((src[n - 1] || "").trim().slice(0, 90))}</code>${why ? ` <span class="dim">${why}</span>` : ""}</li>`;
+  const isDefault = (n) => /^\s*default\b/.test(src[n - 1] || "");
+  let html = `<div class="cov-report"><div class="cov-head">Coverage of <b>${esc(file)}</b> <span class="dim">from ${esc(d.source)}</span></div><div class="cov-tiles">${tiles}</div>`;
+  if (miss.length) html += `<div class="cov-sec">Lines that never ran (red in the editor):</div><ul>${miss.map((n) => item(n, isDefault(n) ? "a default case: often unreachable on purpose" : "")).join("")}</ul>`;
+  if (part.length) html += `<div class="cov-sec">Branches or conditions that only went one way (yellow):</div><ul>${part.map((n) => item(n)).join("")}</ul>`;
+  const bits = d.toggle.flatMap((t) => (t.missed.length ? [`${t.name}${t.bits > 1 ? `[${t.missed.length === t.bits ? `${t.bits - 1}:0` : t.missed.join(",")}]` : ""}`] : []));
+  if (bits.length) {
+    const reset = d.toggle.some((t) => /^(rst|rst_n|reset|reset_n)$/.test(t.name) && t.missed.length);
+    html += `<div class="cov-sec">Bits that never went both 0→1 and 1→0:</div><div class="cov-bits">${bits.map(esc).join(", ")}</div>` +
+      (reset ? `<div class="dim">Reset only happened at the start: the test never resets the design while it is running.</div>` : "");
+  }
+  for (const f of d.fsm.filter((f) => f.missed.length))
+    html += `<div class="cov-sec">States of <code>${esc(f.name)}</code> never visited: ${f.missed.map(esc).join(", ")}</div>`;
+  if (d.replay && d.replay.mismatches)
+    html += `<div class="cov-warn">The replay did not behave like the test (${esc(d.replay.first || "")}), so the line counts may be off.</div>`;
+  if (!d.lines) html += `<div class="dim">Line coverage is for SystemVerilog only (GHDL here can't count lines). Open the SystemVerilog tab and press Coverage to see lines and branches.</div>`;
+  if (!miss.length && !part.length && !bits.length && !d.fsm.some((f) => f.missed.length))
+    html += `<div class="cov-sec ok">The test exercised everything that was measured.</div>`;
+  html += `<div class="cov-actions">${d.lines ? `<button class="small" onclick="toggleCoverage('${file}')">Hide colours</button>` : ""}
+    <span class="dim">Coverage shows what the test reached, not whether the results were right: that's the test's job.</span></div></div>`;
+  renderOutput(html);
+  paint();
+}
+function toggleCoverage(path) {
+  const c = S.cov[path]; if (!c) return;
+  c.hidden = !c.hidden; paint();
+  toast(c.hidden ? "Coverage colours hidden." : "Coverage colours shown.");
+}
 
 // ---------------------------------------------------------------- schematic
 const SCH = { view: "blocks", params: {}, key: "", zoom: 1, w: 0, h: 0, data: null, seq: 0 };

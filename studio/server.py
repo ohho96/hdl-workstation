@@ -291,7 +291,7 @@ def steps_for(req: dict) -> tuple[str, str | None, list[tuple[str, list[str]]]]:
             raise ValueError(f"{module} has no UVM testbench of this kind")
         return module, lang, [("UVM test", [PY, "tools/uvm.py", "run", module, "--flavor",
                                             "sv" if flavor == "sv" else f"py-{lang}"])]
-    if action in ("test", "wave") and not has_test:
+    if action in ("test", "wave", "coverage") and not has_test:
         raise ValueError(f"{module} has no test (cocotb/test_{module}.py)")
     table = {
         "check": [("Check", lint)],
@@ -299,6 +299,7 @@ def steps_for(req: dict) -> tuple[str, str | None, list[tuple[str, list[str]]]]:
         "test": [("Test", test)],
         "run": [("Check", lint), ("Synthesis", synth)] + ([("Test", test)] if has_test else []),
         "wave": [("Test", test)],
+        "coverage": [("Test", test), ("Coverage", [PY, "tools/coverage.py", module, "--lang", lang])],
         "fix": [("AI fix", [PY, "tools/ai.py", "fix", module, "--lang", lang])],
     }
     if action not in table:
@@ -310,6 +311,7 @@ EXPLAIN = {
     "Check": "Check reads your code for mistakes (syntax, widths, unused or undriven signals) without running it.",
     "Synthesis": "Synthesis turns the code into real hardware (flip-flops and logic) and checks for latches.",
     "Test": "Test simulates the module and compares its outputs against the expected values.",
+    "Coverage": "Coverage shows which parts of the design the test exercised: lines, branches, bits and states.",
     "UVM test": "Runs the UVM testbench: random transactions, a scoreboard that checks them, and coverage.",
     "Create module": "Creates the SystemVerilog file, the VHDL file and a test that already pass.",
 }
@@ -520,6 +522,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                        "the test or the UVM testbench runs.",
                            "too_big": "This waveform is too big to show here. Open it in GTKWave instead."}.get(str(exc), str(exc))
                     return self._json({"problem": msg, "code": str(exc), "sources": waves.sources(module)})
+            if url.path == "/api/coverage":
+                module, lang = q.get("module", ""), q.get("lang", "")
+                if not NAME.match(module) or lang not in LANGS:
+                    return self._json({"error": "bad coverage request"}, 400)
+                f = ROOT / "build" / "coverage" / f"{module}.{lang}.json"
+                if not f.exists():
+                    return self._json({"none": True})
+                data = json.loads(f.read_text(encoding="utf-8"))
+                # Measured on an older version of the file: the line numbers may no longer match.
+                data["stale"] = rtl(module, lang).exists() and rtl(module, lang).stat().st_mtime > f.stat().st_mtime
+                return self._json(data)
             if url.path == "/api/job":
                 job = JOBS.get(q.get("id", ""))
                 return self._json(job.view(int(q.get("since", 0))) if job else {"error": "no such job"},

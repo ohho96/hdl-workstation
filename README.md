@@ -56,6 +56,7 @@ Everything lives in `C:\msys64`. Tools run from the **MSYS2 UCRT64** shell (Star
 | **Editor** (middle) | Tabs for the SystemVerilog file, the VHDL file and the test, with syntax colours. **Ctrl+S** saves. |
 | **Schematic** (tab) | Draws the circuit your code describes. See [Schematics](#schematics). |
 | **UVM (SV)**, **UVM (Python)** (tabs) | The UVM testbenches, for modules that have them (`alu`, `sync_fifo`). **▶ Run** on these tabs, or the **UVM** button, runs them. See [UVM examples](#uvm-examples). |
+| **Coverage** (button) | Runs the test, then shows which lines, branches, bits and states it exercised. See [Code coverage](#code-coverage). |
 | **Waves** (tab) | The signals of the last run over time. See [Waveforms in HDL Studio](#waveforms-in-hdl-studio). |
 | **Run buttons** (top) | **▶ Run** (Ctrl+Enter) saves, then runs Check → Synthesize → Test, and stops at the first failure. Each step can also run on its own. **Waveform** runs the test and shows its waves. |
 | **Output** (bottom) | What the tools printed. Red `file:line` links jump to the line, and failing lines are marked in the editor. |
@@ -102,6 +103,7 @@ Use `hdl <target>` from any terminal in this folder (`hdl.cmd`). `.\hdl.ps1` doe
 .\hdl.ps1 cocotb-vhdl MODS=uart_rx # one module, one language
 .\hdl.ps1 cocotb MODS="alu lfsr"   # a few modules
 .\hdl.ps1 synth                    # latch check + FF/LUT estimate, both languages
+.\hdl.ps1 coverage MOD=sync_fifo    # what the test exercised (add LANG=vhdl for VHDL)
 .\hdl.ps1 schematic MOD=debounce    # draw the circuit (add VIEW=gates for gates)
 .\hdl.ps1 uvm MODS=alu             # UVM testbenches, SystemVerilog and Python
 .\hdl.ps1 regress SEEDS=50         # 50 fresh random seeds per module, both languages
@@ -148,6 +150,28 @@ The **Waves** tab shows how every signal changed during the last test or UVM run
 - **GTKWave** opens the same file in GTKWave, which has more tools (analog view, signal search, saving a layout).
 
 `tools/waves.py` reads the files: VCD directly, FST through `fst2vcd` and GHW through `ghwdump`, which come with GTKWave and GHDL (tested on Windows; on macOS and Ubuntu the tab tells you if one of them is missing). Waveforms with more than 1.5 million changes are too slow to draw in the page, so they're left to GTKWave. From the command line, `hdl wave MOD=uart_tx` still opens GTKWave.
+
+## Code coverage
+
+A passing test only shows that nothing went wrong on the inputs it tried. Coverage shows how much of the design those inputs reached. Press **Coverage** in HDL Studio (or run `hdl coverage MOD=sync_fifo`): it runs the test, then measures:
+
+| Measure | Question it answers | Languages |
+|---|---|---|
+| **Lines run** | Did every line of code run at least once? | SystemVerilog |
+| **Branches and conditions** | Did every `if` go both ways, every `case` item happen, every condition such as `wr_en && !full` come out both true and false? | SystemVerilog |
+| **Bits toggled** | Did every bit of every signal go both 0→1 and 1→0? | both |
+| **States visited** | Did each state machine reach every state? | both |
+
+In the editor, line numbers turn green (ran, with the count on hover), red (never ran) or yellow (a branch or condition there only went one way). The report under the output lists every gap with a link to its line. The colours go away while you edit, because the line numbers move.
+
+Reading the gaps:
+
+- A red `default:` in a `case` that already lists every state is normal: it can't happen, and it's there for safety.
+- `rst_n` not toggling both ways means the test only reset the design at the start. Resetting in the middle of operation is a common source of bugs, so it's worth testing.
+- A test can reach every line and still miss things: a FIFO test that never fills the FIFO reaches all lines (they're mostly `assign`), but `full` never changes and its condition only goes one way. That's why there are four measures.
+- Coverage says what the test reached, not whether the outputs were right. That's still the test's job.
+
+How it works: Icarus and GHDL, which run the tests, can't count lines (GHDL can only with its GCC back end, not this one). So `tools/coverage.py` plays the inputs that the test drove, recorded in the waveform, back into a Verilator build of the same SystemVerilog design with coverage turned on. It also compares the design's outputs in the replay with the original run, and warns if they differ, so a replay that went differently isn't trusted. Toggle and state coverage are read from the waveform directly, which is why they work for VHDL too. Results go to `build/coverage/`.
 
 ## Schematics
 
@@ -249,6 +273,7 @@ cocotb/run.py            runner: python cocotb/run.py icarus|ghdl [modules] [--s
 cocotb/new_module.py     module scaffold
 tools/gtkwave_top.tcl    GTKWave startup script
 tools/synth.py           Yosys synthesis check
+tools/coverage.py        code coverage (replays the test's inputs into Verilator)
 tools/waves.py           reads waveform files for HDL Studio's Waves tab
 tools/schematic.py       schematic drawings (Yosys netlist to SVG)
 tools/uvm.py             UVM runner and library download
@@ -278,7 +303,7 @@ Makefile, hdl.cmd, hdl.ps1   targets / launchers (hdl.cmd works in any terminal)
 
 - **No mixed-language simulation.** SV and VHDL simulate separately. For mixed designs, use a vendor simulator (AMD Vivado xsim, or Questa-Intel FPGA Starter).
 - **Partial SV support.** Icarus doesn't support concurrent SVA, so assertions (in `tb_counter.sv` and `sync_fifo.sv`) are skipped under `__ICARUS__`. Verilator checks them in `sim-sv-verilator` and lints them in every module. Yosys's open-source parser doesn't accept concurrent SVA either, so they're also wrapped in `` `ifndef SYNTHESIS ``. Icarus also rejects `?:` between enum values, so the FSMs use `if`/`else` there, and it can't run UVM: the SystemVerilog UVM examples use Verilator.
-- **cocotb runs on Icarus and GHDL only.** cocotb 2.1 doesn't build its Verilator library on Windows, so Verilator runs only the native `tb_counter` testbench and the SystemVerilog UVM examples. The FIFO's SVA assertions therefore run only in its UVM test (`hdl uvm MODS=sync_fifo`). The cocotb FIFO test checks the same rules (count never exceeds DEPTH, full and empty are never both high) through its model.
+- **cocotb runs on Icarus and GHDL only.** cocotb 2.1 doesn't build its Verilator library on Windows, so Verilator runs only the native `tb_counter` testbench, the SystemVerilog UVM examples and the coverage replay. The FIFO's SVA assertions therefore run only in its UVM test (`hdl uvm MODS=sync_fifo`). The cocotb FIFO test checks the same rules (count never exceeds DEPTH, full and empty are never both high) through its model.
 - **No NVC or Surfer.** They aren't in MSYS2 or winget. You can install them from their own release pages.
 
 ## License
