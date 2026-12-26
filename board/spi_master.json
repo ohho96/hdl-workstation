@@ -1,0 +1,9 @@
+{
+  "speed": 100,
+  "note": "miso is wired to mosi, so each byte sent comes straight back. Set tx_data and press start.",
+  "ports": {
+    "start": { "widget": "pulse" },
+    "miso": { "widget": "loop", "from": "mosi" },
+    "rx_data": { "capture": "done" }
+  }
+}

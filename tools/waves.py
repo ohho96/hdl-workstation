@@ -41,6 +41,8 @@ def sources(module: str) -> list[dict]:
         ("uvm-sv", "UVM, SystemVerilog", b / "uvm" / module / "waves.vcd"),
         ("uvm-py-sv", "UVM (Python), SystemVerilog", b / "pyuvm_icarus" / module / f"{module}.fst"),
         ("uvm-py-vhdl", "UVM (Python), VHDL", b / "pyuvm_ghdl" / module / f"{module}.ghw"),
+        ("board-sv", "Board session, SystemVerilog", b / "board" / f"{module}.sv" / "board.vcd"),
+        ("board-vhdl", "Board session, VHDL", b / "board" / f"{module}.vhdl" / "board.vcd"),
     ]
     # Formal verification: the trace of each broken rule and of each goal reached.
     res = b / "formal" / module / "result.json"

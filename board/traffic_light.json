@@ -1,0 +1,8 @@
+{
+  "speed": 2,
+  "note": "Each phase lasts GREEN_CYCLES, YELLOW_CYCLES or RED_CYCLES clock cycles; one road is always red.",
+  "ports": {
+    "ns_light": { "widget": "traffic", "label": "North-South" },
+    "ew_light": { "widget": "traffic", "label": "East-West" }
+  }
+}

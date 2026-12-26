@@ -57,6 +57,7 @@
       <button class="tab" data-tab="uvmpy" role="tab" hidden>UVM (Python)</button>
       <button class="tab" data-tab="schem" role="tab" title="See the circuit your code describes">Schematic</button>
       <button class="tab" data-tab="waves" role="tab" title="See the signals of the last run over time">Waves</button>
+      <button class="tab" data-tab="board" role="tab" title="Try the design live with switches, buttons, LEDs and displays">Board</button>
       <span class="tab-spacer"></span>
       <span id="saveState" class="save-state"></span>
       <button id="btnSave" class="small" title="Save (Ctrl+S)">Save</button>
@@ -100,6 +101,23 @@
         </div>
         <div id="waveBody" class="wave-body" tabindex="0" aria-label="Waveform"></div>
         <div id="waveNote" class="schem-note"></div>
+      </div>
+      <div id="board" class="schem" hidden>
+        <div class="schem-bar">
+          <div class="seg" id="boardLang" role="group" aria-label="Language">
+            <button data-v="sv">SystemVerilog</button><button data-v="vhdl">VHDL</button></div>
+          <span id="boardParams" class="schem-params"></span>
+          <button class="small" id="boardBuild" title="Compile the design for the board (again), with the parameters shown">Build board</button>
+          <span class="tab-spacer"></span>
+          <button class="small" id="bRun" title="Run or pause the clock">&#9654; Run</button>
+          <button class="small" id="bStep" title="Pause, then run this many clock cycles">Step</button>
+          <input id="bStepN" type="number" value="1" min="1" max="1000000" aria-label="Cycles per step" title="Cycles per step">
+          <select id="bSpeed" aria-label="Speed" title="Clock speed while running"></select>
+          <span id="bCycle" class="wave-time"></span>
+          <button class="small" id="bRec" title="Record the signals while the board runs, to open in the Waves tab">&#9679; Record</button>
+          <button class="small" id="bShowWaves" hidden>Show in waves</button>
+        </div>
+        <div id="boardBody" class="board-body"></div>
       </div>
     </div>
     <div class="output-panel">
@@ -145,5 +163,6 @@
 <div id="toast" class="toast" hidden></div>
 <script src="/static/app.js"></script>
 <script src="/static/waves.js"></script>
+<script src="/static/board.js"></script>
 </body>
 </html>

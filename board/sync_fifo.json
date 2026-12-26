@@ -1,0 +1,9 @@
+{
+  "speed": 2,
+  "params": { "DEPTH": 8 },
+  "note": "Set wr_data and press wr_en to push a value; press rd_en to pop the oldest one (shown on rd_data). Each press lasts one clock cycle.",
+  "ports": {
+    "wr_en": { "widget": "pulse" },
+    "rd_en": { "widget": "pulse" }
+  }
+}

@@ -251,6 +251,73 @@ WAVES_LOCK = threading.Lock()
 TOOL_JOB: list[Job | None] = [None]
 
 
+# ---------------------------------------------------------------- virtual board
+# One board runs at a time: the compiled design (tools/board.py), talked to over stdin/stdout.
+BOARD_LOCK = threading.Lock()
+BOARD: dict = {}
+BOARD_CMD = re.compile(r"^(?:[sceubUwklr](?: [0-9a-f]{1,16}){0,2}|t (?:on|off))$")
+
+
+def board_stop() -> None:
+    with BOARD_LOCK:
+        p = BOARD.pop("proc", None)
+        BOARD.clear()
+        if p and p.poll() is None:
+            try:
+                p.stdin.write("q\n")
+                p.stdin.flush()
+                p.wait(timeout=2)
+            except (OSError, subprocess.TimeoutExpired):
+                p.kill()
+
+
+def board_start(module: str, lang: str) -> dict:
+    spec_file = ROOT / "build" / "board" / f"{module}.{lang}" / "spec.json"
+    if not spec_file.exists():
+        raise ValueError("Build the board first.")
+    spec = json.loads(spec_file.read_text(encoding="utf-8"))
+    import board   # tools/board.py
+    if board.source_sha(rtl(module, lang)) != spec.get("src_sha"):
+        raise ValueError("The file changed since the board was built: build it again.")
+    try:
+        current = board.key_for(module, lang, spec["params"])
+    except board.BoardError as exc:
+        raise ValueError(str(exc)) from exc
+    if current != spec.get("key"):
+        raise ValueError("The board's layout or HDL Studio changed since the board was built: build it again.")
+    board_stop()
+    p = subprocess.Popen([str(ROOT / spec["exe"])], cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, text=True, bufsize=1)
+    with BOARD_LOCK:
+        BOARD.update(proc=p, module=module, lang=lang, spec=spec)
+    return spec
+
+
+def board_cmd(cmds: list[str]) -> dict:
+    with BOARD_LOCK:
+        p = BOARD.get("proc")
+        if not p or p.poll() is not None:
+            raise ValueError("The board isn't running. Press Build board.")
+        lines = []
+        for c in cmds:
+            c = str(c).strip()   # case matters: U drives an input, u reads an output
+            if not BOARD_CMD.match(c):
+                raise ValueError(f"bad board command: {c[:40]}")
+            if c.startswith("t "):   # the server picks where the waves go
+                c = f"t {BOARD['spec']['vcd']}" if c == "t on" else "t -"
+            lines.append(c)
+        try:
+            p.stdin.write("\n".join(lines + ["r"]) + "\n")
+            p.stdin.flush()
+            line = p.stdout.readline()
+        except OSError:
+            line = ""
+        if not line:
+            BOARD.clear()
+            raise ValueError("The board stopped unexpectedly. Press Build board to start it again.")
+        return json.loads(line)
+
+
 def run_cmd(job: Job, cmd: list[str]) -> tuple[bool, str]:
     start = job.size
     job.proc = subprocess.Popen(cmd, cwd=ROOT, env=ENV, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -286,6 +353,13 @@ def steps_for(req: dict) -> tuple[str, str | None, list[tuple[str, list[str]]]]:
             else ["ghdl", "-s", "--std=08", path])
     synth = [PY, "tools/synth.py", module, "--lang", lang]
     test = [PY, "cocotb/run.py", LANGS[lang]["sim"], module]
+    if action == "board":
+        params = req.get("params") or {}
+        if not isinstance(params, dict) or not all(NAME.match(str(k)) and isinstance(v, int) for k, v in params.items()):
+            raise ValueError("bad parameters")
+        board_stop()   # Windows can't replace a program that is running
+        return module, lang, [("Build board", [PY, "tools/board.py", "build", module, "--lang", lang,
+                                               *[f"--param={k}={v}" for k, v in params.items()]])]
     if action == "formal":
         if not rtl(module, "sv").exists():
             raise ValueError(f"{module} has no SystemVerilog file: formal verification works on SystemVerilog")
@@ -318,6 +392,7 @@ EXPLAIN = {
     "Check": "Check reads your code for mistakes (syntax, widths, unused or undriven signals) without running it.",
     "Synthesis": "Synthesis turns the code into real hardware (flip-flops and logic) and checks for latches.",
     "Test": "Test simulates the module and compares its outputs against the expected values.",
+    "Build board": "Builds a live version of the design for the virtual board, with Verilator.",
     "Prove": "Formal verification checks the rules in the design for every possible input, not just a test's.",
     "Coverage": "Coverage shows which parts of the design the test exercised: lines, branches, bits and states.",
     "UVM test": "Runs the UVM testbench: random transactions, a scoreboard that checks them, and coverage.",
@@ -625,6 +700,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         entry["status"] = status
                     save_index(items)
                 return self._json({"ok": True})
+            if url.path == "/api/board/start":
+                module, lang = req.get("module", ""), req.get("lang", "sv")
+                if not NAME.match(module) or lang not in LANGS:
+                    return self._json({"error": "bad module or language"}, 400)
+                try:
+                    return self._json({"spec": board_start(module, lang)})
+                except ValueError as exc:
+                    return self._json({"error": str(exc)}, 400)
+            if url.path == "/api/board/cmd":
+                cmds = req.get("cmds") or []
+                if not isinstance(cmds, list) or len(cmds) > 400:
+                    return self._json({"error": "bad commands"}, 400)
+                try:
+                    return self._json(board_cmd(cmds))
+                except ValueError as exc:
+                    return self._json({"error": str(exc)}, 409)
+            if url.path == "/api/board/stop":
+                board_stop()
+                return self._json({"ok": True})
             if url.path == "/api/gtkwave":
                 module = req.get("module", "")
                 pick = NAME.match(module) and next((s for s in waves.sources(module) if s["id"] == req.get("src")), None)
@@ -684,6 +778,8 @@ def main() -> None:
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        board_stop()
 
 
 if __name__ == "__main__":

@@ -1,0 +1,11 @@
+{
+  "speed": 1000,
+  "params": { "CLKS_PER_BIT": 4 },
+  "note": "Type text and press Send. Each character goes out on tx as a start bit, 8 data bits and a stop bit; the board reads the line back as text.",
+  "ports": {
+    "tx": { "uart": "CLKS_PER_BIT" }
+  },
+  "extras": [
+    { "widget": "uart_send", "data": "tx_data", "start": "tx_start", "busy": "tx_busy" }
+  ]
+}

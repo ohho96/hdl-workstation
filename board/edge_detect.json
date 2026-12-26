@@ -1,0 +1,7 @@
+{
+  "speed": 10,
+  "note": "Press and release the button. rise and fall are one-cycle pulses; the numbers count them.",
+  "ports": {
+    "async_in": { "widget": "button" }
+  }
+}

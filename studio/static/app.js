@@ -84,7 +84,7 @@ function highlight(text, lang) {
 
 // ---------------------------------------------------------------- editor
 const code = $("code"), hl = $("hl"), gutter = $("gutter");
-const VIEW_TABS = ["schem", "waves"];   // tabs that show a drawing instead of a file
+const VIEW_TABS = ["schem", "waves", "board"];   // tabs that show a drawing instead of a file
 function currentFile() { return S.module && !VIEW_TABS.includes(S.tab) ? S.files[pathFor(S.module, S.tab)] : null; }
 
 function renderEditor() {
@@ -92,6 +92,7 @@ function renderEditor() {
   const empty = $("emptyFile");
   $("schem").hidden = !(S.module && S.tab === "schem");
   $("waves").hidden = !(S.module && S.tab === "waves");
+  $("board").hidden = !(S.module && S.tab === "board");
   if (S.module && VIEW_TABS.includes(S.tab)) { empty.hidden = true; return; }
   if (!S.module) {
     empty.hidden = false;
@@ -208,13 +209,14 @@ async function saveModule() {
 }
 function updateSaveState() {
   const f = currentFile(), el = $("saveState");
-  if (!f) { el.textContent = ""; return; }
-  el.textContent = f.dirty ? "Unsaved changes" : f.exists ? "Saved" : "";
-  el.className = "save-state" + (f.dirty ? " dirty" : "");
+  // The dots on the tabs, also when a drawing tab (Schematic, Waves, Board) is open.
   document.querySelectorAll(".tab").forEach((b) => {
     const p = S.module && S.files[pathFor(S.module, b.dataset.tab)];
     b.textContent = b.textContent.replace(/ ●$/, "") + (p && p.dirty ? " ●" : "");
   });
+  if (!f) { el.textContent = ""; return; }
+  el.textContent = f.dirty ? "Unsaved changes" : f.exists ? "Saved" : "";
+  el.className = "save-state" + (f.dirty ? " dirty" : "");
 }
 function updateTabs() {
   const m = S.modules.find((x) => x.name === S.module);
@@ -237,6 +239,7 @@ async function switchTab(tab) {
   updateTabs();
   if (tab === "schem") { renderEditor(); updateSaveState(); if (S.module) await drawSchematic(); return; }
   if (tab === "waves") { renderEditor(); updateSaveState(); if (S.module) await drawWaves(); return; }
+  if (tab === "board") { renderEditor(); updateSaveState(); if (S.module) await drawBoard(); return; }
   if (S.module) await loadFile(pathFor(S.module, tab));
   if (S.module && (tab === "sv" || tab === "vhdl") && !(pathFor(S.module, tab) in S.cov)) loadCoverage(S.module, tab);
   renderEditor(); updateSaveState();
@@ -351,7 +354,7 @@ function renderStages(stages) {
 }
 
 // ---------------------------------------------------------------- running
-const RUN_BUTTONS = ["btnRun", "btnCheck", "btnSynth", "btnTest", "btnUvm", "btnWave", "btnCov", "btnProve", "qFix", "qPort", "btnNew"];
+const RUN_BUTTONS = ["btnRun", "btnCheck", "btnSynth", "btnTest", "btnUvm", "btnWave", "btnCov", "btnProve", "boardBuild", "qFix", "qPort", "btnNew"];
 function setBusy(job) {
   S.busy = job;
   RUN_BUTTONS.forEach((id) => ($(id).disabled = !!job));
@@ -366,7 +369,7 @@ async function runAction(action, extra = {}) {
     const { job } = await api("/api/run", { action, module: S.module, lang, ...extra });
     setBusy(job);
     S.outRaw = ""; S.problems = []; paint();
-    const title = { run: "Run", check: "Check", synth: "Synthesis", test: "Test", uvm: "UVM test", wave: "Waveform", coverage: "Coverage", formal: "Prove", fix: "AI fix", port: "AI translate", new: "New module" }[action];
+    const title = { run: "Run", check: "Check", synth: "Synthesis", test: "Test", uvm: "UVM test", wave: "Waveform", coverage: "Coverage", formal: "Prove", board: "Build board", fix: "AI fix", port: "AI translate", new: "New module" }[action];
     S.outRaw = `${title}: ${extra.name || S.module}${action === "new" ? "" : ` (${LANG_NAME[lang]})`}\n`;
     renderOutput();
     let since = 0, j;
@@ -397,6 +400,14 @@ function finishRun(action, lang, j, extra) {
   const failAt = waveSrc && !j.ok ? failureTime(S.outRaw) : null;
   if (waveSrc && S.tab === "waves") showWaves(waveSrc, failAt);
   else if (action === "wave" && waveSrc) showWaves(waveSrc, failAt);
+  if (action === "board") {
+    const first = S.problems[0];
+    renderOutput(j.ok ? `<div class="banner ok">✓ Board built. ${S.tab === "board" ? "" : `<button class="small" onclick="switchTab('board')">Open the Board tab</button>`}</div>`
+      : `<div class="banner bad">✕ The board could not be built.
+        ${first ? `<button class="small" onclick="jumpTo('${first.path}', ${first.line})">Go to ${esc(first.path)}:${first.line}</button>` : ""}
+        <button class="small" onclick="quickExplain()">Explain with AI</button></div>`);
+    boardBuilt(j); return;
+  }
   if (action === "formal" && !j.stages.some((s) => s.state === "cancelled")) {
     S.status[S.module] = j.ok ? "ok" : "fail";
     showFormal(S.module, j).then((shown) => { if (!shown) renderOutput(`<div class="banner bad">✕ Prove failed.</div>`); });

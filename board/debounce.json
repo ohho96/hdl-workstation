@@ -1,0 +1,7 @@
+{
+  "speed": 100,
+  "note": "Press the button: it bounces for 30 cycles, like a real switch. clean only changes once noisy has been steady for STABLE_CYCLES cycles.",
+  "ports": {
+    "noisy": { "widget": "button", "bounce": 30, "label": "noisy (a bouncy button)" }
+  }
+}

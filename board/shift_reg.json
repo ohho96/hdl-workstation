@@ -1,0 +1,6 @@
+{
+  "speed": 2,
+  "ports": {
+    "load": { "widget": "pulse" }
+  }
+}

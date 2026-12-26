@@ -1,0 +1,6 @@
+{
+  "note": "No clock: the result follows the inputs at once.",
+  "ports": {
+    "op": { "widget": "choice", "choices": ["ADD", "SUB", "AND", "OR", "XOR", "SLT (a < b, signed)", "SHL (a << b)", "SHR (a >> b)"] }
+  }
+}

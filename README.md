@@ -56,6 +56,7 @@ Everything lives in `C:\msys64`. Tools run from the **MSYS2 UCRT64** shell (Star
 | **Editor** (middle) | Tabs for the SystemVerilog file, the VHDL file and the test, with syntax colours. **Ctrl+S** saves. |
 | **Schematic** (tab) | Draws the circuit your code describes. See [Schematics](#schematics). |
 | **UVM (SV)**, **UVM (Python)** (tabs) | The UVM testbenches, for modules that have them (`alu`, `sync_fifo`). **▶ Run** on these tabs, or the **UVM** button, runs them. See [UVM examples](#uvm-examples). |
+| **Board** (tab) | A virtual board: the design's ports become switches, buttons, LEDs and displays, and it runs live. See [Virtual board](#virtual-board). |
 | **Prove** (button) | Formal verification: checks the rules written in the design for every possible input. See [Formal verification](#formal-verification). |
 | **Coverage** (button) | Runs the test, then shows which lines, branches, bits and states it exercised. See [Code coverage](#code-coverage). |
 | **Waves** (tab) | The signals of the last run over time. See [Waveforms in HDL Studio](#waveforms-in-hdl-studio). |
@@ -105,6 +106,7 @@ Use `hdl <target>` from any terminal in this folder (`hdl.cmd`). `.\hdl.ps1` doe
 .\hdl.ps1 cocotb MODS="alu lfsr"   # a few modules
 .\hdl.ps1 synth                    # latch check + FF/LUT estimate, both languages
 .\hdl.ps1 formal                     # prove the rules in the SV designs (MOD=sync_fifo for one)
+.\hdl.ps1 board-check                # build each example for the virtual board and test it
 .\hdl.ps1 coverage MOD=sync_fifo    # what the test exercised (add LANG=vhdl for VHDL)
 .\hdl.ps1 schematic MOD=debounce    # draw the circuit (add VIEW=gates for gates)
 .\hdl.ps1 uvm MODS=alu             # UVM testbenches, SystemVerilog and Python
@@ -152,6 +154,50 @@ The **Waves** tab shows how every signal changed during the last test or UVM run
 - **GTKWave** opens the same file in GTKWave, which has more tools (analog view, signal search, saving a layout).
 
 `tools/waves.py` reads the files: VCD directly, FST through `fst2vcd` and GHW through `ghwdump`, which come with GTKWave and GHDL (tested on Windows; on macOS and Ubuntu the tab tells you if one of them is missing). Waveforms with more than 1.5 million changes are too slow to draw in the page, so they're left to GTKWave. From the command line, `hdl wave MOD=uart_tx` still opens GTKWave.
+
+## Virtual board
+
+Open the **Board** tab and press **Build board**. The design's ports become controls you can use while it runs:
+
+| Port | On the board |
+|---|---|
+| the clock (`clk`) | **Run** / **Pause**, **Step** (any number of cycles) and a speed from 1 to 1,000,000 cycles per second |
+| the reset (`rst_n`) | a red **Reset** button, active while held; the board resets the design when it starts |
+| a 1-bit input | a switch |
+| a wider input | one switch per bit, plus a box to type the number |
+| a 1-bit output | an LED, with a count of how often it went from 0 to 1, so one-cycle pulses aren't missed. A fast-changing output glows at the share of the time it was on, so a PWM output dims. |
+| a wider output | a row of LEDs and the value in hex and decimal (signed too, when that differs) |
+
+Some examples get special parts: a 7-segment digit (`seven_seg`), two traffic lights (`traffic_light`), a text box that sends characters through `uart_tx` and reads the serial line back as text, a text box that sends characters into `uart_rx`, a bouncy button (`debounce`), a duty slider (`pwm`), one-cycle **Pulse** buttons (`sync_fifo`), and `spi_master` with `miso` wired to `mosi`, so each byte comes back.
+
+- **● Record** saves the signals while the board runs, and **Show in waves** opens them in the Waves tab. A recording stops by itself after 200,000 cycles, so the file stays quick to open.
+- **Parameters** appear in the bar: change one (say `STABLE_CYCLES=4` on `debounce`) and press **Build board** again. The board also asks for a rebuild when the file has changed since it was built.
+- **VHDL** runs as GHDL synthesizes it, which is what an FPGA would run. Simulation-only code, such as `report`, is left out.
+- **Your own modules** get a board automatically, from their ports. To choose the parts, add `board/<module>.json`:
+
+```json
+{
+  "speed": 100,
+  "params": { "CLKS_PER_BIT": 4 },
+  "note": "Shown above the board.",
+  "ports": {
+    "noisy":   { "widget": "button", "bounce": 30 },
+    "start":   { "widget": "pulse" },
+    "duty":    { "widget": "slider" },
+    "op":      { "widget": "choice", "choices": ["ADD", "SUB"] },
+    "seg":     { "widget": "seven_seg" },
+    "light":   { "widget": "traffic", "label": "Main road" },
+    "tx":      { "uart": "CLKS_PER_BIT" },
+    "rx":      { "widget": "uart_in", "uart": "CLKS_PER_BIT" },
+    "rx_data": { "capture": "rx_valid", "text": true },
+    "miso":    { "widget": "loop", "from": "mosi" }
+  }
+}
+```
+
+`button` is high while held (`bounce`: it bounces for that many cycles, like a real switch); `pulse` is high for one clock cycle per press; `uart` decodes an output, or drives an input, as a serial line with that parameter's clocks per bit; `capture` lists the output's value on every cycle where another output is 1. The `uart_tx` layout also shows the `extras` entry for its send box.
+
+How it works: `tools/board.py` reads the ports with Yosys (VHDL goes through `ghdl --synth` first), writes a small C++ program around the Verilator model, and compiles it, which takes about 3 s. HDL Studio keeps the program running and sends it short commands: set an input, run N cycles, read the outputs. The commands are listed at the top of `tools/board.py`, and `python tools/board.py try <module>` lets you type them yourself. `tools/board_check.py` builds every example in both languages and checks known answers (the digits, counting, a UART byte round trip, the arbiter taking turns, and so on).
 
 ## Formal verification
 
@@ -325,6 +371,9 @@ cocotb/new_module.py     module scaffold
 tools/gtkwave_top.tcl    GTKWave startup script
 tools/synth.py           Yosys synthesis check
 tools/formal.py          formal verification (Yosys + yosys-smtbmc + Z3)
+tools/board.py           virtual board: builds a live Verilator model of a module
+tools/board_check.py     tests every example on the virtual board
+board/<module>.json      optional board layouts (which parts to show)
 tools/coverage.py        code coverage (replays the test's inputs into Verilator)
 tools/waves.py           reads waveform files for HDL Studio's Waves tab
 tools/schematic.py       schematic drawings (Yosys netlist to SVG)
@@ -356,6 +405,7 @@ Makefile, hdl.cmd, hdl.ps1   targets / launchers (hdl.cmd works in any terminal)
 - **No mixed-language simulation.** SV and VHDL simulate separately. For mixed designs, use a vendor simulator (AMD Vivado xsim, or Questa-Intel FPGA Starter).
 - **Partial SV support.** Icarus doesn't support concurrent SVA, so assertions (in `tb_counter.sv` and `sync_fifo.sv`) are skipped under `__ICARUS__`. Verilator checks them in `sim-sv-verilator` and lints them in every module. Yosys's open-source parser doesn't accept concurrent SVA either, so they're also wrapped in `` `ifndef SYNTHESIS `` (the formal rules use a style it does read; see [Formal verification](#formal-verification)). Icarus also rejects `?:` between enum values, so the FSMs use `if`/`else` there, and it can't run UVM: the SystemVerilog UVM examples use Verilator.
 - **cocotb runs on Icarus and GHDL only.** cocotb 2.1 doesn't build its Verilator library on Windows, so Verilator runs only the native `tb_counter` testbench, the SystemVerilog UVM examples and the coverage replay. The FIFO's SVA assertions therefore run only in its UVM test (`hdl uvm MODS=sync_fifo`). The cocotb FIFO test checks the same rules (count never exceeds DEPTH, full and empty are never both high) through its model.
+- **Virtual board: one clock, ports up to 64 bits.** A design with several clocks, or a wider port, can't go on the board. One board runs at a time.
 - **No NVC or Surfer.** They aren't in MSYS2 or winget. You can install them from their own release pages.
 
 ## License

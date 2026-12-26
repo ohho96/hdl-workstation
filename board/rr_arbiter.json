@@ -1,0 +1,4 @@
+{
+  "speed": 2,
+  "note": "Turn on several requests: the grant takes turns between them, one per cycle."
+}

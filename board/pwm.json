@@ -1,0 +1,7 @@
+{
+  "speed": 100000,
+  "note": "Move the slider: pwm_out is high for duty out of every 256 cycles, so its LED glows at that brightness.",
+  "ports": {
+    "duty": { "widget": "slider" }
+  }
+}

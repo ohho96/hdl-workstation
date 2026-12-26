@@ -1,0 +1,6 @@
+{
+  "note": "Set the 4 switches to a number from 0 to 15 and watch the digit. No clock: the display follows the switches at once.",
+  "ports": {
+    "seg": { "widget": "seven_seg" }
+  }
+}

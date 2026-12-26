@@ -1,0 +1,9 @@
+{
+  "speed": 1000,
+  "params": { "CLKS_PER_BIT": 4 },
+  "note": "Type text and press Send: the board sends it on rx, one bit every CLKS_PER_BIT cycles, and shows each byte the receiver reports with rx_valid.",
+  "ports": {
+    "rx": { "widget": "uart_in", "uart": "CLKS_PER_BIT" },
+    "rx_data": { "capture": "rx_valid", "text": true }
+  }
+}
