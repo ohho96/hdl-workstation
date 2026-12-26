@@ -56,7 +56,8 @@ Everything lives in `C:\msys64`. Tools run from the **MSYS2 UCRT64** shell (Star
 | **Editor** (middle) | Tabs for the SystemVerilog file, the VHDL file and the test, with syntax colours. **Ctrl+S** saves. |
 | **Schematic** (tab) | Draws the circuit your code describes. See [Schematics](#schematics). |
 | **UVM (SV)**, **UVM (Python)** (tabs) | The UVM testbenches, for modules that have them (`alu`, `sync_fifo`). **▶ Run** on these tabs, or the **UVM** button, runs them. See [UVM examples](#uvm-examples). |
-| **Run buttons** (top) | **▶ Run** (Ctrl+Enter) saves, then runs Check → Synthesize → Test, and stops at the first failure. Each step can also run on its own. **Waveform** runs the test and opens GTKWave. |
+| **Waves** (tab) | The signals of the last run over time. See [Waveforms in HDL Studio](#waveforms-in-hdl-studio). |
+| **Run buttons** (top) | **▶ Run** (Ctrl+Enter) saves, then runs Check → Synthesize → Test, and stops at the first failure. Each step can also run on its own. **Waveform** runs the test and shows its waves. |
 | **Output** (bottom) | What the tools printed. Red `file:line` links jump to the line, and failing lines are marked in the editor. |
 | **AI assistant** (right) | Chat about your code. **Explain the error**, **Fix it (verified)** (the change is kept only if all three steps pass), **Translate** to the other language (verified the same way), and **Write code for me**. Complete files in a reply get a **Put in tab** button. |
 | **Errors** (top right) | Every failed step is saved automatically, and marked fixed when that step passes again. From here you can reopen an error, ask the AI about it, or **Copy for Claude Code** to fix it later. |
@@ -133,6 +134,20 @@ Each cocotb run ends with a per-module summary table. Any failure makes the comm
 Modules are synthesized with their HDL default parameters (e.g. FIFO DEPTH=16), not the test values. Netlists and logs go in `build/synth/<lang>/`.
 
 **Waveforms.** `wave` loads `tools/gtkwave_top.tcl`, which adds the top module's signals (clock and reset first), rejoins the buses that GHDL dumps as single bits, hides parameters, and zooms to fit.
+
+## Waveforms in HDL Studio
+
+The **Waves** tab shows how every signal changed during the last test or UVM run, without leaving the app. Each run records a waveform, so there's nothing to turn on.
+
+- When a test fails, the red bar has a **Show in waves at …** button. It opens the waves at the moment of the failure, marked with a red dashed line.
+- Click to place the cursor: the value of each signal at that time is shown next to its name. **←** and **→** jump to the previous or next change of the selected signal; **↑** and **↓** select another signal.
+- Ctrl+wheel (or the wheel over the time scale) zooms, dragging moves along, **Fit** shows the whole run.
+- Buses are shown in hex, decimal, signed decimal or binary. State machines show their state names, in both languages.
+- **Signals...** adds internal signals, or the testbench's, and the × next to a name hides it. Your choice is remembered per module.
+- The list at the top left picks which run to show: the SystemVerilog or VHDL test, or a UVM run.
+- **GTKWave** opens the same file in GTKWave, which has more tools (analog view, signal search, saving a layout).
+
+`tools/waves.py` reads the files: VCD directly, FST through `fst2vcd` and GHW through `ghwdump`, which come with GTKWave and GHDL (tested on Windows; on macOS and Ubuntu the tab tells you if one of them is missing). Waveforms with more than 1.5 million changes are too slow to draw in the page, so they're left to GTKWave. From the command line, `hdl wave MOD=uart_tx` still opens GTKWave.
 
 ## Schematics
 
@@ -234,6 +249,7 @@ cocotb/run.py            runner: python cocotb/run.py icarus|ghdl [modules] [--s
 cocotb/new_module.py     module scaffold
 tools/gtkwave_top.tcl    GTKWave startup script
 tools/synth.py           Yosys synthesis check
+tools/waves.py           reads waveform files for HDL Studio's Waves tab
 tools/schematic.py       schematic drawings (Yosys netlist to SVG)
 tools/uvm.py             UVM runner and library download
 tools/ai.py              AI fix / port, verified by the tools

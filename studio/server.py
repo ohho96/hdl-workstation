@@ -32,6 +32,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import ai  # noqa: E402  (conventions, log trimming)
 import llm  # noqa: E402
 import schematic  # noqa: E402
+import waves  # noqa: E402
 
 STATIC = Path(__file__).resolve().parent / "static"
 ERRORS = ROOT / "errors"
@@ -243,6 +244,7 @@ class Job:
 JOBS: dict[str, Job] = {}
 TOOL_LOCK = threading.Lock()
 SCHEMATIC_LOCK = threading.Lock()
+WAVES_LOCK = threading.Lock()
 TOOL_JOB: list[Job | None] = [None]
 
 
@@ -341,16 +343,6 @@ def tool_job(job: Job, steps: list[tuple[str, list[str]]], action: str) -> None:
             job.resolved = resolve_errors(job.module, job.lang, passed)
             if job.resolved:
                 job.write(f"\n[{job.resolved} saved error(s) for {job.module} marked fixed]\n")
-        if action == "wave" and job.ok:
-            sim = LANGS[job.lang]["sim"]
-            ext = "ghw" if job.lang == "vhdl" else "fst"
-            wave = ROOT / "build" / f"cocotb_{sim}" / job.module / f"{job.module}.{ext}"
-            viewer = ["gtkwave", "-S", "tools/gtkwave_top.tcl", str(wave)]
-            if not WINDOWS and not shutil.which("gtkwave") and Path("/Applications/gtkwave.app").exists():
-                viewer = ["open", "-a", "gtkwave", "--args", "-S", str(ROOT / "tools/gtkwave_top.tcl"), str(wave)]
-            subprocess.Popen(viewer, cwd=ROOT, env=ENV,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
-            job.write(f"\nOpened GTKWave with {wave.relative_to(ROOT).as_posix()}\n")
     except Exception as exc:  # report, never kill the server
         job.ok = False
         job.write(f"\nInternal error: {exc}\n")
@@ -359,6 +351,14 @@ def tool_job(job: Job, steps: list[tuple[str, list[str]]], action: str) -> None:
             job.write("\nStopped.\n")
         job.done = True
         TOOL_JOB[0] = None
+
+
+def open_gtkwave(wave: Path) -> None:
+    viewer = ["gtkwave", "-S", "tools/gtkwave_top.tcl", str(wave)]
+    if not WINDOWS and not shutil.which("gtkwave") and Path("/Applications/gtkwave.app").exists():
+        viewer = ["open", "-a", "gtkwave", "--args", "-S", str(ROOT / "tools/gtkwave_top.tcl"), str(wave)]
+    subprocess.Popen(viewer, cwd=ROOT, env=ENV,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
 
 
 def chat_job(job: Job, req: dict) -> None:
@@ -508,6 +508,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                        "path": path.relative_to(ROOT).as_posix()})
                 except schematic.SchematicError as exc:
                     return self._json({"problem": str(exc), "params": known | params, "defaults": known})
+            if url.path == "/api/waves":
+                module, src = q.get("module", ""), q.get("src") or None
+                if not NAME.match(module):
+                    return self._json({"error": "bad module name"}, 400)
+                try:
+                    with WAVES_LOCK:
+                        return self._json(waves.load(module, src))
+                except waves.WaveError as exc:
+                    msg = {"no_waves": f"There is no waveform for {module} yet. A waveform is recorded every time "
+                                       "the test or the UVM testbench runs.",
+                           "too_big": "This waveform is too big to show here. Open it in GTKWave instead."}.get(str(exc), str(exc))
+                    return self._json({"problem": msg, "code": str(exc), "sources": waves.sources(module)})
             if url.path == "/api/job":
                 job = JOBS.get(q.get("id", ""))
                 return self._json(job.view(int(q.get("since", 0))) if job else {"error": "no such job"},
@@ -581,6 +593,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     elif status in ("open", "fixed"):
                         entry["status"] = status
                     save_index(items)
+                return self._json({"ok": True})
+            if url.path == "/api/gtkwave":
+                module = req.get("module", "")
+                pick = NAME.match(module) and next((s for s in waves.sources(module) if s["id"] == req.get("src")), None)
+                if not pick:
+                    return self._json({"error": "no such waveform"}, 404)
+                open_gtkwave(ROOT / pick["path"])
                 return self._json({"ok": True})
             if url.path == "/api/settings":
                 update_settings(req)

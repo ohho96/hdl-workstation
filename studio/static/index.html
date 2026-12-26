@@ -17,7 +17,7 @@
     <button id="btnSynth" title="Turn the code into hardware and look for problems such as latches">Synthesize</button>
     <button id="btnTest" title="Simulate the module and compare it with its test">Test</button>
     <button id="btnUvm" hidden title="Run this module's UVM testbench">UVM</button>
-    <button id="btnWave" title="Run the test and open the waveform viewer (GTKWave)">Waveform</button>
+    <button id="btnWave" title="Run the test and show its signals over time">Waveform</button>
     <button id="btnStop" class="danger" hidden title="Stop the current run">Stop</button>
   </div>
   <div class="right">
@@ -40,7 +40,7 @@
         <li>Pick a module, or <b>+ New</b>.</li>
         <li>Edit the SystemVerilog, VHDL or test file.</li>
         <li>Press <b>&#9654; Run</b>. Failures show in red: click a <u>file:line</u> to jump there.</li>
-        <li>Open <b>Schematic</b> to see the circuit your code makes.</li>
+        <li>Open <b>Schematic</b> to see the circuit your code makes, and <b>Waves</b> to see its signals during the test.</li>
         <li>Stuck? Ask the AI on the right, or keep the error for later in <b>Errors</b>.</li>
       </ol>
     </div>
@@ -54,6 +54,7 @@
       <button class="tab" data-tab="uvmsv" role="tab" hidden>UVM (SV)</button>
       <button class="tab" data-tab="uvmpy" role="tab" hidden>UVM (Python)</button>
       <button class="tab" data-tab="schem" role="tab" title="See the circuit your code describes">Schematic</button>
+      <button class="tab" data-tab="waves" role="tab" title="See the signals of the last run over time">Waves</button>
       <span class="tab-spacer"></span>
       <span id="saveState" class="save-state"></span>
       <button id="btnSave" class="small" title="Save (Ctrl+S)">Save</button>
@@ -81,6 +82,22 @@
         </div>
         <div id="schemBox" class="schem-box" tabindex="0" aria-label="Schematic drawing"></div>
         <div id="schemNote" class="schem-note"></div>
+      </div>
+      <div id="waves" class="schem" hidden>
+        <div class="schem-bar">
+          <select id="waveSrc" aria-label="Which run"></select>
+          <div class="seg" id="waveFmt" role="group" aria-label="Number format">
+            <button data-v="hex" title="Hexadecimal">Hex</button><button data-v="dec" title="Unsigned decimal">Dec</button><button data-v="sdec" title="Signed decimal (two's complement)">&plusmn;Dec</button><button data-v="bin" title="Binary">Bin</button></div>
+          <button class="small" id="waveSignals" title="Choose which signals to show">Signals...</button>
+          <span class="tab-spacer"></span>
+          <span id="waveTime" class="wave-time"></span>
+          <button class="small" id="waveOut" aria-label="Zoom out">&minus;</button>
+          <button class="small" id="waveFit" title="Show the whole run">Fit</button>
+          <button class="small" id="waveIn" aria-label="Zoom in">+</button>
+          <button class="small" id="waveGtk" title="Open this waveform in GTKWave, a separate program with more tools">GTKWave</button>
+        </div>
+        <div id="waveBody" class="wave-body" tabindex="0" aria-label="Waveform"></div>
+        <div id="waveNote" class="schem-note"></div>
       </div>
     </div>
     <div class="output-panel">
@@ -125,5 +142,6 @@
 </div>
 <div id="toast" class="toast" hidden></div>
 <script src="/static/app.js"></script>
+<script src="/static/waves.js"></script>
 </body>
 </html>

@@ -84,13 +84,15 @@ function highlight(text, lang) {
 
 // ---------------------------------------------------------------- editor
 const code = $("code"), hl = $("hl"), gutter = $("gutter");
-function currentFile() { return S.module && S.tab !== "schem" ? S.files[pathFor(S.module, S.tab)] : null; }
+const VIEW_TABS = ["schem", "waves"];   // tabs that show a drawing instead of a file
+function currentFile() { return S.module && !VIEW_TABS.includes(S.tab) ? S.files[pathFor(S.module, S.tab)] : null; }
 
 function renderEditor() {
   const f = currentFile();
   const empty = $("emptyFile");
   $("schem").hidden = !(S.module && S.tab === "schem");
-  if (S.module && S.tab === "schem") { empty.hidden = true; return; }
+  $("waves").hidden = !(S.module && S.tab === "waves");
+  if (S.module && VIEW_TABS.includes(S.tab)) { empty.hidden = true; return; }
   if (!S.module) {
     empty.hidden = false;
     empty.innerHTML = `<div style="font-size:18px;color:var(--text)">Welcome to HDL Studio</div>
@@ -212,7 +214,7 @@ function updateTabs() {
     b.classList.toggle("active", b.dataset.tab === S.tab);
     b.setAttribute("aria-selected", b.dataset.tab === S.tab);
     if (b.dataset.tab.startsWith("uvm")) b.hidden = !(m && m[b.dataset.tab]);
-    if (b.dataset.tab === "schem") { b.hidden = !m; return; }
+    if (VIEW_TABS.includes(b.dataset.tab)) { b.hidden = !m; return; }
     const f = S.module && S.files[pathFor(S.module, b.dataset.tab)];
     const has = m && m[b.dataset.tab];
     b.style.opacity = has || (f && f.dirty) ? 1 : 0.55;
@@ -226,6 +228,7 @@ async function switchTab(tab) {
   if (tab === "sv" || tab === "vhdl") S.lastLang = tab;
   updateTabs();
   if (tab === "schem") { renderEditor(); updateSaveState(); if (S.module) await drawSchematic(); return; }
+  if (tab === "waves") { renderEditor(); updateSaveState(); if (S.module) await drawWaves(); return; }
   if (S.module) await loadFile(pathFor(S.module, tab));
   renderEditor(); updateSaveState();
   code.scrollTop = 0; syncScroll();
@@ -234,7 +237,7 @@ async function openModule(name, tab) {
   S.module = name;
   localStorage.setItem("hdlstudio.module", name);
   const m = S.modules.find((x) => x.name === name);
-  if (!tab && (S.tab === "test" || S.tab === "schem" || (m && m[S.tab]))) tab = S.tab;
+  if (!tab && (S.tab === "test" || VIEW_TABS.includes(S.tab) || (m && m[S.tab]))) tab = S.tab;
   if (!tab && S.tab.startsWith("uvm")) tab = "sv";
   if (!tab) tab = m && !m[S.tab] && m[S.tab === "sv" ? "vhdl" : "sv"] ? (S.tab === "sv" ? "vhdl" : "sv") : S.tab;
   renderModules();
@@ -379,6 +382,12 @@ function finishRun(action, lang, j, extra) {
   S.problems = parseProblems(S.outRaw);
   const failed = j.stages.find((s) => s.state === "fail");
   let banner = "";
+  // Every test and UVM run records a waveform; a failure can be shown at the moment it happened.
+  const ranSim = j.stages.some((s) => (s.name === "Test" || s.name === "UVM test") && (s.state === "ok" || s.state === "fail"));
+  const waveSrc = ranSim ? waveSourceFor(action, lang, extra.flavor) : null;
+  const failAt = waveSrc && !j.ok ? failureTime(S.outRaw) : null;
+  if (waveSrc && S.tab === "waves") showWaves(waveSrc, failAt);
+  else if (action === "wave" && waveSrc) showWaves(waveSrc, failAt);
   if (["run", "check", "synth", "test", "uvm", "wave"].includes(action)) {
     S.status[S.module] = j.ok ? "ok" : "fail";
     if (j.ok) {
@@ -387,6 +396,7 @@ function finishRun(action, lang, j, extra) {
       const first = S.problems[0];
       banner = `<div class="banner bad">✕ ${esc(failed.name)} failed.
         ${first ? `<button class="small" onclick="jumpTo('${first.path}', ${first.line})">Go to ${esc(first.path)}:${first.line}</button>` : ""}
+        ${waveSrc ? `<button class="small" onclick="showWaves('${waveSrc}', ${failAt})">${failAt != null ? `Show in waves at ${fmtTime(failAt)}` : "Show waves"}</button>` : ""}
         <button class="small" onclick="quickExplain()">Explain with AI</button>
         ${action === "uvm" ? "" : `<button class="small" onclick="quickFix()">Fix it (verified)</button>`}
         ${j.error_id ? `<button class="small ghost" onclick="openErrors()">Saved in Errors</button>` : ""}</div>`;
