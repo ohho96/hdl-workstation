@@ -143,6 +143,9 @@ def save_error(module: str, lang: str, stage: str, log: str) -> str:
     if stage == "UVM test":  # the log names the testbench that ran
         tests = [ROOT / "uvm" / f"{module}_uvm.{'sv' if FLAVOR_SV in log else 'py'}"]
         redo = f"uvm MODS={module}"
+    elif stage == "Prove":  # the rules are in the design file itself
+        tests = []
+        redo = f"formal MOD={module}"
     else:
         tests = [ROOT / "cocotb" / f"test_{module}.py"]
         redo = f"{'lint' if stage == 'Check' else 'cocotb-' + lang if stage == 'Test' else 'synth'} MODS={module}"
@@ -283,6 +286,10 @@ def steps_for(req: dict) -> tuple[str, str | None, list[tuple[str, list[str]]]]:
             else ["ghdl", "-s", "--std=08", path])
     synth = [PY, "tools/synth.py", module, "--lang", lang]
     test = [PY, "cocotb/run.py", LANGS[lang]["sim"], module]
+    if action == "formal":
+        if not rtl(module, "sv").exists():
+            raise ValueError(f"{module} has no SystemVerilog file: formal verification works on SystemVerilog")
+        return module, "sv", [("Prove", [PY, "tools/formal.py", module])]
     if action == "uvm":
         flavor = req.get("flavor")
         if flavor not in ("sv", "py"):
@@ -311,6 +318,7 @@ EXPLAIN = {
     "Check": "Check reads your code for mistakes (syntax, widths, unused or undriven signals) without running it.",
     "Synthesis": "Synthesis turns the code into real hardware (flip-flops and logic) and checks for latches.",
     "Test": "Test simulates the module and compares its outputs against the expected values.",
+    "Prove": "Formal verification checks the rules in the design for every possible input, not just a test's.",
     "Coverage": "Coverage shows which parts of the design the test exercised: lines, branches, bits and states.",
     "UVM test": "Runs the UVM testbench: random transactions, a scoreboard that checks them, and coverage.",
     "Create module": "Creates the SystemVerilog file, the VHDL file and a test that already pass.",
@@ -332,7 +340,7 @@ def tool_job(job: Job, steps: list[tuple[str, list[str]]], action: str) -> None:
             job.stages[i]["state"] = "ok" if ok else ("cancelled" if job.cancelled else "fail")
             if not ok:
                 job.ok = False
-                if not job.cancelled and name in ("Check", "Synthesis", "Test", "UVM test") and job.module:
+                if not job.cancelled and name in ("Check", "Synthesis", "Test", "UVM test", "Prove") and job.module:
                     job.error_id = save_error(job.module, job.lang, name, out)
                     job.write(f"\n[Saved to the Errors list as {job.error_id}]\n")
                 break
@@ -522,6 +530,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                        "the test or the UVM testbench runs.",
                            "too_big": "This waveform is too big to show here. Open it in GTKWave instead."}.get(str(exc), str(exc))
                     return self._json({"problem": msg, "code": str(exc), "sources": waves.sources(module)})
+            if url.path == "/api/formal":
+                module = q.get("module", "")
+                if not NAME.match(module):
+                    return self._json({"error": "bad module name"}, 400)
+                f = ROOT / "build" / "formal" / module / "result.json"
+                if not f.exists():
+                    return self._json({"none": True})
+                data = json.loads(f.read_text(encoding="utf-8"))
+                data["stale"] = rtl(module, "sv").stat().st_mtime > f.stat().st_mtime
+                return self._json(data)
             if url.path == "/api/coverage":
                 module, lang = q.get("module", ""), q.get("lang", "")
                 if not NAME.match(module) or lang not in LANGS:

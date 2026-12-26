@@ -109,4 +109,46 @@ module uart_tx #(
   assign tx      = tx_q;
   assign tx_busy = (state_q != S_IDLE);
 
+`ifdef FORMAL
+  // Rules for formal verification: hdl formal MOD=uart_tx (README, "Formal verification").
+  // Simulators and synthesis never see this block.
+  // FORMAL_PARAMS: CLKS_PER_BIT=2
+  // FORMAL_DEPTH: 26
+  logic f_past_valid = 1'b0;          // 0 in the first cycle, so $past() is only used once it has a value
+  always @(posedge clk) f_past_valid <= 1'b1;
+  initial assume (!rst_n);            // start in reset; after that, reset may come at any time
+
+  localparam int FRAME = 10 * CLKS_PER_BIT;   // start bit + 8 data bits + stop bit
+  logic [7:0] f_cycles;               // clock cycles since tx_busy went high
+  always @(posedge clk) begin
+    if (!rst_n || !tx_busy) f_cycles <= '0;
+    else                    f_cycles <= f_cycles + 8'd1;
+  end
+
+  always @(posedge clk) begin
+    if (rst_n) begin
+      // The line is high (idle) whenever nothing is being sent.
+      a_idle_high: assert (tx_busy || tx);
+      // The start bit is low and the stop bit is high.
+      a_start_low: assert (state_q != S_START || !tx);
+      a_stop_high: assert (state_q != S_STOP || tx);
+      // A frame never lasts longer than 10 bits.
+      a_not_too_long: assert (!tx_busy || f_cycles < 8'(FRAME));
+      // Helper rules for the proof: the bit timer stays in range, and the time since the start
+      // follows from the state, the bit number and the timer.
+      a_timer_range: assert (cnt_q <= LAST);
+      a_timing: assert (state_q == S_IDLE
+                        || (state_q == S_START && f_cycles == 8'(cnt_q))
+                        || (state_q == S_DATA  && f_cycles == 8'(CLKS_PER_BIT * (32'(bit_q) + 1) + 32'(cnt_q)))
+                        || (state_q == S_STOP  && f_cycles == 8'(9 * CLKS_PER_BIT + 32'(cnt_q))));
+    end
+    if (f_past_valid && rst_n && $past(rst_n)) begin
+      // When a frame ends, it lasted exactly 10 bits.
+      a_frame_length: assert (!($past(tx_busy) && !tx_busy) || $past(f_cycles) == 8'(FRAME - 1));
+    end
+    // Goal: send one whole byte.
+    c_byte_sent: cover (f_past_valid && rst_n && $past(rst_n) && $past(tx_busy) && !tx_busy);
+  end
+`endif
+
 endmodule

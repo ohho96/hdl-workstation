@@ -351,7 +351,7 @@ function renderStages(stages) {
 }
 
 // ---------------------------------------------------------------- running
-const RUN_BUTTONS = ["btnRun", "btnCheck", "btnSynth", "btnTest", "btnUvm", "btnWave", "btnCov", "qFix", "qPort", "btnNew"];
+const RUN_BUTTONS = ["btnRun", "btnCheck", "btnSynth", "btnTest", "btnUvm", "btnWave", "btnCov", "btnProve", "qFix", "qPort", "btnNew"];
 function setBusy(job) {
   S.busy = job;
   RUN_BUTTONS.forEach((id) => ($(id).disabled = !!job));
@@ -366,7 +366,7 @@ async function runAction(action, extra = {}) {
     const { job } = await api("/api/run", { action, module: S.module, lang, ...extra });
     setBusy(job);
     S.outRaw = ""; S.problems = []; paint();
-    const title = { run: "Run", check: "Check", synth: "Synthesis", test: "Test", uvm: "UVM test", wave: "Waveform", coverage: "Coverage", fix: "AI fix", port: "AI translate", new: "New module" }[action];
+    const title = { run: "Run", check: "Check", synth: "Synthesis", test: "Test", uvm: "UVM test", wave: "Waveform", coverage: "Coverage", formal: "Prove", fix: "AI fix", port: "AI translate", new: "New module" }[action];
     S.outRaw = `${title}: ${extra.name || S.module}${action === "new" ? "" : ` (${LANG_NAME[lang]})`}\n`;
     renderOutput();
     let since = 0, j;
@@ -397,6 +397,11 @@ function finishRun(action, lang, j, extra) {
   const failAt = waveSrc && !j.ok ? failureTime(S.outRaw) : null;
   if (waveSrc && S.tab === "waves") showWaves(waveSrc, failAt);
   else if (action === "wave" && waveSrc) showWaves(waveSrc, failAt);
+  if (action === "formal" && !j.stages.some((s) => s.state === "cancelled")) {
+    S.status[S.module] = j.ok ? "ok" : "fail";
+    showFormal(S.module, j).then((shown) => { if (!shown) renderOutput(`<div class="banner bad">✕ Prove failed.</div>`); });
+    renderModules(); paint(); return;
+  }
   if (action === "coverage" && j.ok) { renderOutput(""); showCoverage(S.module, lang, true); renderModules(); return; }
   if (["run", "check", "synth", "test", "uvm", "wave", "coverage"].includes(action)) {
     S.status[S.module] = j.ok ? "ok" : "fail";
@@ -441,6 +446,7 @@ $("btnSynth").addEventListener("click", () => runAction("synth"));
 $("btnTest").addEventListener("click", () => runAction("test"));
 $("btnWave").addEventListener("click", () => runAction("wave"));
 $("btnCov").addEventListener("click", () => runAction("coverage"));
+$("btnProve").addEventListener("click", () => runAction("formal", { lang: "sv" }));
 $("btnStop").addEventListener("click", () => S.busy && api("/api/cancel", { job: S.busy }));
 $("btnSave").addEventListener("click", () => saveModule().then(() => toast("Saved")).catch((e) => toast(e.message, true)));
 document.addEventListener("keydown", (e) => {
@@ -797,6 +803,52 @@ function toggleCoverage(path) {
   const c = S.cov[path]; if (!c) return;
   c.hidden = !c.hidden; paint();
   toast(c.hidden ? "Coverage colours hidden." : "Coverage colours shown.");
+}
+
+// ---------------------------------------------------------------- formal verification
+// After Prove: list each rule (proven, broken, not proven) and each goal, with links to the
+// line and to the waveform of the counterexample or of the goal. Returns false if there is no result.
+async function showFormal(module, job) {
+  const d = await api(`/api/formal?module=${module}`).catch(() => null);
+  if (!d || d.none || d.stale) {
+    const first = S.problems[0];
+    if (!first) return false;
+    renderOutput(`<div class="banner bad">✕ Prove failed. <button class="small" onclick="jumpTo('${first.path}', ${first.line})">Go to ${esc(first.path)}:${first.line}</button>
+      <button class="small" onclick="quickExplain()">Explain with AI</button></div>`);
+    return true;
+  }
+  const file = d.file, n = (s) => d.rules.filter((r) => r.status === s).length;
+  const reached = d.covers.filter((c) => c.reached).length;
+  const tiles = [[n("proven"), "proven", "good"], [n("broken"), "broken", n("broken") ? "poor" : ""],
+    [n("unproven"), "not proven", n("unproven") ? "fair" : ""], [`${reached}/${d.covers.length}`, "goals reached", reached === d.covers.length ? "good" : "fair"]]
+    .map(([v, l, c]) => `<div class="cov-tile ${c}"><b>${v}</b><span>${l}</span></div>`).join("");
+  const params = Object.entries(d.params).map(([k, v]) => `${k}=${v}`).join(", ");
+  const link = (x) => x.line ? `<a class="loc" data-path="${file}" data-line="${x.line}">${esc(x.name)}</a>` : esc(x.name);
+  const icon = { proven: `<span class="f-ok">✓</span>`, broken: `<span class="f-bad">✕</span>`, unproven: `<span class="f-warn">?</span>` };
+  const t = (step) => (step || 0) * 1e7;   // the solver's trace: one clock cycle per 10 ns
+  const rules = d.rules.map((r) => `<li>${icon[r.status]} ${link(r)}
+      ${r.status === "broken" ? `<span class="f-bad">breaks after ${r.step} clock cycle${r.step === 1 ? "" : "s"}</span>
+        ${r.trace ? `<button class="small" onclick="showWaves('formal-${r.name}', ${t(r.step)})">Show in waves</button>` : ""}` : ""}
+      ${r.stuck ? `<span class="dim">the proof got stuck here</span>` : ""}</li>`).join("");
+  const goals = d.covers.map((c) => `<li>${c.reached ? `<span class="f-ok">◎</span>` : `<span class="f-warn">○</span>`} ${link(c)}
+      ${c.reached ? `<span class="dim">reached in ${c.step} cycles</span> ${c.trace ? `<button class="small" onclick="showWaves('formal-${c.name}', ${t(c.step)})">Show in waves</button>` : ""}`
+        : `<span class="f-warn">not reached within ${d.depth} cycles</span>`}</li>`).join("");
+  let html = `<div class="cov-report"><div class="cov-head">Formal verification of <b>${esc(file)}</b>
+    <span class="dim">${params ? `with ${esc(params)}, ` : ""}searching up to ${d.depth} clock cycles, ${d.seconds} s</span></div>
+    <div class="cov-tiles">${tiles}</div>`;
+  if (rules) html += `<div class="cov-sec">Rules (assert)</div><ul class="f-list">${rules}</ul>`;
+  if (goals) html += `<div class="cov-sec">Goals (cover): inputs that reach each one</div><ul class="f-list">${goals}</ul>`;
+  if (n("broken")) html += `<div class="dim">A broken rule comes with the shortest inputs that break it. Open the waves, find what goes wrong in the
+    last cycles, then fix the design (or the rule, if the rule is what's wrong).</div>`;
+  if (n("unproven")) html += `<div class="cov-warn">Not proven: nothing broke within ${d.depth} cycles, but the proof didn't close. Usually a
+    helper rule is missing: one that says which states the design can really be in (see the README).</div>`;
+  if (!n("broken") && !n("unproven") && d.rules.length) html += `<div class="cov-sec ok">Every rule holds for every possible input sequence, not only the ones a test tries${params ? ` (with ${esc(params)})` : ""}.</div>`;
+  if (curLang() === "vhdl") html += `<div class="dim">Formal verification runs on the SystemVerilog version: the rules are at the end of ${esc(file)}.</div>`;
+  html += `</div>`;
+  if (!job.ok && job.error_id) html += `<div class="banner bad">✕ A rule is broken. <button class="small" onclick="quickExplain()">Explain with AI</button>
+    <button class="small ghost" onclick="openErrors()">Saved in Errors</button></div>`;
+  renderOutput(html);
+  return true;
 }
 
 // ---------------------------------------------------------------- schematic

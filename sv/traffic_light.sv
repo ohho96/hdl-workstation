@@ -79,4 +79,36 @@ module traffic_light #(
     endcase
   end
 
+`ifdef FORMAL
+  // Rules for formal verification: hdl formal MOD=traffic_light (README, "Formal verification").
+  // Simulators and synthesis never see this block.
+  // FORMAL_PARAMS: GREEN_CYCLES=2 YELLOW_CYCLES=2 RED_CYCLES=1
+  // FORMAL_DEPTH: 16
+  logic f_past_valid = 1'b0;          // 0 in the first cycle, so $past() is only used once it has a value
+  always @(posedge clk) f_past_valid <= 1'b1;
+  initial assume (!rst_n);            // start in reset; after that, reset may come at any time
+
+  always @(posedge clk) begin
+    if (rst_n) begin
+      // Safety first: at least one road is always red.
+      a_one_road_red: assert (ns_light == RED || ew_light == RED);
+      // Each road shows exactly one lamp (one bit of three).
+      a_ns_one_lamp: assert (ns_light == RED || ns_light == YELLOW || ns_light == GREEN);
+      a_ew_one_lamp: assert (ew_light == RED || ew_light == YELLOW || ew_light == GREEN);
+      // Helper rule for the proof: the state register only holds the six real states.
+      a_state_valid: assert (state_q <= S_RED_TO_NS);
+    end
+    if (f_past_valid && rst_n && $past(rst_n)) begin
+      // Green is always followed by yellow, never straight by red.
+      a_ns_yellow_after_green: assert (!($past(ns_light) == GREEN && ns_light == RED));
+      a_ew_yellow_after_green: assert (!($past(ew_light) == GREEN && ew_light == RED));
+    end
+    // Goals: show inputs that reach each green and yellow phase.
+    c_ns_green:  cover (rst_n && ns_light == GREEN);
+    c_ns_yellow: cover (rst_n && ns_light == YELLOW);
+    c_ew_green:  cover (rst_n && ew_light == GREEN);
+    c_ew_yellow: cover (rst_n && ew_light == YELLOW);
+  end
+`endif
+
 endmodule

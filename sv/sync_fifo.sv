@@ -63,6 +63,7 @@ module sync_fifo #(
   // Icarus (no concurrent SVA support). Verilator lints them.
 `ifndef SYNTHESIS
 `ifndef __ICARUS__
+`ifndef FORMAL   // formal verification uses the rules at the end, in a style Yosys reads
   // SYNCASYNCNET waived: rst_n appears in 'disable iff', which is simulation-only, not logic.
   /* verilator lint_off SYNCASYNCNET */
   a_no_overflow: assert property (@(posedge clk) disable iff (!rst_n)
@@ -70,6 +71,59 @@ module sync_fifo #(
   a_flags_exclusive: assert property (@(posedge clk) disable iff (!rst_n) !(full && empty));
   /* verilator lint_on SYNCASYNCNET */
 `endif
+`endif
+`endif
+
+`ifdef FORMAL
+  // Rules for formal verification: hdl formal MOD=sync_fifo (README, "Formal verification").
+  // Simulators and synthesis never see this block.
+  // FORMAL_PARAMS: DEPTH=4 WIDTH=2
+  // FORMAL_DEPTH: 14
+  logic f_past_valid = 1'b0;          // 0 in the first cycle, so $past() is only used once it has a value
+  always @(posedge clk) f_past_valid <= 1'b1;
+  initial assume (!rst_n);            // start in reset; after that, reset may come at any time
+
+  // Data check: the solver picks any one slot of the write sequence (f_ptr). When a value is
+  // written there, it must come out unchanged when that slot is read.
+  (* anyconst *) logic [AW:0] f_ptr;
+  logic             f_written;        // f_ptr has been written and not read yet
+  logic [WIDTH-1:0] f_value;          // what was written there
+  always @(posedge clk) begin
+    if (!rst_n) f_written <= 1'b0;
+    else begin
+      if (wr_ok && wr_ptr_q == f_ptr) begin
+        f_written <= 1'b1;
+        f_value   <= wr_data;
+      end
+      if (rd_ok && rd_ptr_q == f_ptr) f_written <= 1'b0;
+    end
+  end
+
+  always @(posedge clk) begin
+    if (rst_n) begin
+      // count never goes above DEPTH, and full and empty mean what they say.
+      a_no_overflow:   assert (count <= (AW + 1)'(DEPTH));
+      a_full_means:    assert (full == (count == (AW + 1)'(DEPTH)));
+      a_empty_means:   assert (empty == (count == '0));
+      a_not_both:      assert (!(full && empty));
+      // The value written to f_ptr is read back unchanged.
+      a_data_kept:     assert (!(f_written && rd_ptr_q == f_ptr) || rd_data == f_value);
+      // Helper rules for the proof: a written slot is between the read and write pointers,
+      // and the memory still holds its value.
+      a_slot_in_range: assert (!f_written || (f_ptr - rd_ptr_q) < count);
+      a_slot_holds:    assert (!f_written || mem[f_ptr[AW-1:0]] == f_value);
+    end
+    if (f_past_valid && rst_n && $past(rst_n)) begin
+      // Writing to a full FIFO, or reading from an empty one, changes nothing.
+      a_full_blocks:  assert (!($past(full) && $past(wr_en) && !$past(rd_en)) || count == $past(count));
+      a_empty_blocks: assert (!($past(empty) && $past(rd_en) && !$past(wr_en)) || count == $past(count));
+    end
+    // Goals: fill the FIFO, then empty it again.
+    c_full:        cover (rst_n && full);
+    c_full_then_empty: cover (f_past_valid && rst_n && empty && f_was_full);
+  end
+  logic f_was_full = 1'b0;
+  always @(posedge clk) if (!rst_n) f_was_full <= 1'b0; else if (full) f_was_full <= 1'b1;
 `endif
 
 endmodule

@@ -16,6 +16,7 @@ uses the same unit.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import shutil
 import subprocess
@@ -41,6 +42,16 @@ def sources(module: str) -> list[dict]:
         ("uvm-py-sv", "UVM (Python), SystemVerilog", b / "pyuvm_icarus" / module / f"{module}.fst"),
         ("uvm-py-vhdl", "UVM (Python), VHDL", b / "pyuvm_ghdl" / module / f"{module}.ghw"),
     ]
+    # Formal verification: the trace of each broken rule and of each goal reached.
+    res = b / "formal" / module / "result.json"
+    if res.exists():
+        r = json.loads(res.read_text(encoding="utf-8"))
+        for x in r.get("rules", []):
+            if x.get("trace"):
+                found.append((f"formal-{x['name']}", f"Formal: {x['name']} broken", b / "formal" / module / x["trace"]))
+        for c in r.get("covers", []):
+            if c.get("trace"):
+                found.append((f"formal-{c['name']}", f"Formal goal: {c['name']}", b / "formal" / module / c["trace"]))
     out = [{"id": i, "label": label, "path": p.relative_to(ROOT).as_posix(), "mtime": p.stat().st_mtime}
            for i, label, p in found if p.exists()]
     return sorted(out, key=lambda s: -s["mtime"])
@@ -306,7 +317,8 @@ def load(module: str, src: str | None = None) -> dict:
         sigs, end = read_vcd(path.read_text(encoding="utf-8", errors="replace"))
     # Hide simulator and UVM internals. Parameters are kept apart (Verilator dumps them as signals).
     sigs = [s for s in sigs if not re.search(r"(^|\.)(\$unit|uvm_pkg[^.]*|cocotb_iverilog_dump)($|\.)", s.scope)
-            and "__V" not in s.name and s.changes]
+            and "__V" not in s.name and s.changes
+            and not (pick["id"].startswith("formal-") and (s.name.endswith("_EN") or s.name.startswith("smt_")))]
     consts = [s for s in sigs if s.kind == "param" or (s.name.isupper() and len(s.changes) == 1)]
     sigs = [s for s in sigs if s not in consts]
     enums = sv_enums(module) if path.suffix != ".ghw" else {}

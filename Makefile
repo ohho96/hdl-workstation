@@ -35,9 +35,9 @@ LANG  ?= sv
 SEED_ARG := $(if $(SEED),--seed $(SEED))
 
 .PHONY: all help lint sim-sv-icarus sim-sv-verilator sim-vhdl cocotb cocotb-sv cocotb-vhdl \
-        regress synth coverage schematic uvm uvm-fetch new studio ai-status ai-fix ai-port wave wave-sv wave-vhdl clean
+        regress synth coverage formal schematic uvm uvm-fetch new studio ai-status ai-fix ai-port wave wave-sv wave-vhdl clean
 
-all: lint synth sim-sv-icarus sim-sv-verilator sim-vhdl cocotb
+all: lint synth sim-sv-icarus sim-sv-verilator sim-vhdl cocotb formal
 
 help:
 	@echo "Targets: hdl <target> [VAR=value ...]   (hdl.cmd works in any terminal; .\hdl.ps1 needs PowerShell 7)"
@@ -48,6 +48,7 @@ help:
 	@echo "  cocotb-sv      SV only                                    [MODS= SEED=]"
 	@echo "  cocotb-vhdl    VHDL only                                  [MODS= SEED=]"
 	@echo "  synth          Yosys: latch check + FF/LUT estimate, SV and VHDL [MODS=]"
+	@echo "  formal         prove the rules in the SV designs           [MOD=... or MODS=\"a b\"]"
 	@echo "  coverage       run the test, then show what it exercised     MOD=... [LANG=vhdl]"
 	@echo "  schematic      draw the circuit as an SVG file            MOD=... [LANG=vhdl VIEW=gates PARAM=WIDTH=2]"
 	@echo "  uvm            UVM testbenches (SystemVerilog and Python) [MODS= FLAVOR=sv|py-sv|py-vhdl SEED=]"
@@ -92,6 +93,9 @@ cocotb-vhdl:
 
 synth:
 	$(PY) tools/synth.py $(MODS)
+
+formal:
+	$(PY) tools/formal.py $(MOD) $(MODS)
 
 coverage:
 	@test -n "$(MOD)" || { echo "usage: make coverage MOD=uart_tx [LANG=vhdl]"; exit 2; }

@@ -56,6 +56,7 @@ Everything lives in `C:\msys64`. Tools run from the **MSYS2 UCRT64** shell (Star
 | **Editor** (middle) | Tabs for the SystemVerilog file, the VHDL file and the test, with syntax colours. **Ctrl+S** saves. |
 | **Schematic** (tab) | Draws the circuit your code describes. See [Schematics](#schematics). |
 | **UVM (SV)**, **UVM (Python)** (tabs) | The UVM testbenches, for modules that have them (`alu`, `sync_fifo`). **▶ Run** on these tabs, or the **UVM** button, runs them. See [UVM examples](#uvm-examples). |
+| **Prove** (button) | Formal verification: checks the rules written in the design for every possible input. See [Formal verification](#formal-verification). |
 | **Coverage** (button) | Runs the test, then shows which lines, branches, bits and states it exercised. See [Code coverage](#code-coverage). |
 | **Waves** (tab) | The signals of the last run over time. See [Waveforms in HDL Studio](#waveforms-in-hdl-studio). |
 | **Run buttons** (top) | **▶ Run** (Ctrl+Enter) saves, then runs Check → Synthesize → Test, and stops at the first failure. Each step can also run on its own. **Waveform** runs the test and shows its waves. |
@@ -97,12 +98,13 @@ Use `hdl <target>` from any terminal in this folder (`hdl.cmd`). `.\hdl.ps1` doe
 `.\hdl.ps1 help` lists every target and the modules it found.
 
 ```powershell
-.\hdl.ps1                          # everything: lint, synth, counter native sims, all cocotb tests
+.\hdl.ps1                          # everything: lint, synth, counter native sims, all cocotb tests, formal
 .\hdl.ps1 lint                     # Verilator -Wall on every SV file, GHDL on every VHDL file
 .\hdl.ps1 cocotb                   # all modules, SV (Icarus) then VHDL (GHDL)
 .\hdl.ps1 cocotb-vhdl MODS=uart_rx # one module, one language
 .\hdl.ps1 cocotb MODS="alu lfsr"   # a few modules
 .\hdl.ps1 synth                    # latch check + FF/LUT estimate, both languages
+.\hdl.ps1 formal                     # prove the rules in the SV designs (MOD=sync_fifo for one)
 .\hdl.ps1 coverage MOD=sync_fifo    # what the test exercised (add LANG=vhdl for VHDL)
 .\hdl.ps1 schematic MOD=debounce    # draw the circuit (add VIEW=gates for gates)
 .\hdl.ps1 uvm MODS=alu             # UVM testbenches, SystemVerilog and Python
@@ -150,6 +152,55 @@ The **Waves** tab shows how every signal changed during the last test or UVM run
 - **GTKWave** opens the same file in GTKWave, which has more tools (analog view, signal search, saving a layout).
 
 `tools/waves.py` reads the files: VCD directly, FST through `fst2vcd` and GHW through `ghwdump`, which come with GTKWave and GHDL (tested on Windows; on macOS and Ubuntu the tab tells you if one of them is missing). Waveforms with more than 1.5 million changes are too slow to draw in the page, so they're left to GTKWave. From the command line, `hdl wave MOD=uart_tx` still opens GTKWave.
+
+## Formal verification
+
+A test tries some inputs. Formal verification tries all of them. You write **rules** that must always hold, and the solver either proves that nothing can break them, or finds the shortest sequence of inputs that does. Press **Prove** in HDL Studio, or run `hdl formal` (`MOD=sync_fifo` for one module).
+
+Six designs come with rules: `counter`, `gray_counter`, `rr_arbiter`, `sync_fifo`, `traffic_light` and `uart_tx`. For example:
+
+| Design | Some of its rules | Goals |
+|---|---|---|
+| `sync_fifo` | count never above DEPTH; `full` and `empty` mean what they say; a value written comes out unchanged | fill it, then empty it |
+| `rr_arbiter` | never two grants; only to a requester; nobody waits N cycles or more | the last in line is served |
+| `traffic_light` | one road is always red; green is never followed straight by red | every green and yellow phase |
+| `uart_tx` | idle line high; start bit low, stop bit high; a frame is exactly 10 bits | send one byte |
+
+Each rule comes out **proven** (holds for every input sequence), **broken** (with a waveform of the shortest failure: **Show in waves**, and the error is saved in **Errors**), or **not proven** (see below). Each **goal** (`cover`) comes with a waveform of inputs that reach it, which is a quick way to see how a design behaves without writing a test.
+
+The rules are at the end of the SystemVerilog file, in a block that simulators and synthesis skip:
+
+```systemverilog
+`ifdef FORMAL
+  // FORMAL_PARAMS: DEPTH=4 WIDTH=2     small parameters keep the proof fast
+  // FORMAL_DEPTH: 14                   clock cycles to search (default 20)
+  logic f_past_valid = 1'b0;            // so $past() is only used once it has a value
+  always @(posedge clk) f_past_valid <= 1'b1;
+  initial assume (!rst_n);              // start in reset
+
+  always @(posedge clk) begin
+    if (rst_n) begin
+      a_no_overflow: assert (count <= DEPTH);   // a rule: name, colon, assert
+    end
+    if (f_past_valid && rst_n && $past(rst_n)) begin
+      a_full_blocks: assert (!($past(full) && $past(wr_en) && !$past(rd_en)) || count == $past(count));
+    end
+    c_full: cover (rst_n && full);              // a goal: show me inputs that get here
+  end
+`endif
+```
+
+Things to know:
+
+- **Write rules inside `always @(posedge clk)`**, as above. The free Yosys doesn't accept the `assert property (@(posedge clk) a |-> b)` style. `$past(x)` is the value of `x` one clock earlier; "a implies b" is written `!a || b`.
+- **Name every rule and goal** (`a_name:`, `c_name:`): the report and the links use the names.
+- **Not proven** means nothing broke within `FORMAL_DEPTH` cycles, but the proof didn't close. The proof checks that any run of good cycles leads to another good one, and it can start from states the design never really reaches. The fix is a **helper rule** that says which states are real, such as `a_state_valid: assert (state_q <= S_RED_TO_NS);` in `traffic_light`, or `a_timing` in `uart_tx`. Helper rules are proven too, so they can't hide a bug.
+- **A broken rule can be the rule's fault.** A first version of the `uart_tx` frame rule was rejected by the solver: it forgot that the frame counter only means something while sending. Read the waveform before changing the design.
+- **Proven is for the parameters shown** (for example DEPTH=4). Small values keep the proof quick and catch the same logic bugs as large ones.
+- **New modules** (**+ New**) come with two starter rules and a goal to edit.
+- SystemVerilog only: the free Yosys can't read VHDL rules.
+
+How it works: Yosys reads the design with its rules (`read_verilog -formal`) and writes it as logic equations. `yosys-smtbmc`, which comes with Yosys, asks the Z3 solver three things: is there a break within N cycles (bounded model check), do N good cycles always lead to a good one (induction, which makes the proof complete), and which inputs reach each goal. `tools/formal.py` runs this and writes `build/formal/<module>/`. It's the same method as SymbiYosys, which isn't packaged for Windows, so nothing extra is installed. As a check of the checker, 14 bugs were planted across the six designs, and each one broke a rule.
 
 ## Code coverage
 
@@ -273,6 +324,7 @@ cocotb/run.py            runner: python cocotb/run.py icarus|ghdl [modules] [--s
 cocotb/new_module.py     module scaffold
 tools/gtkwave_top.tcl    GTKWave startup script
 tools/synth.py           Yosys synthesis check
+tools/formal.py          formal verification (Yosys + yosys-smtbmc + Z3)
 tools/coverage.py        code coverage (replays the test's inputs into Verilator)
 tools/waves.py           reads waveform files for HDL Studio's Waves tab
 tools/schematic.py       schematic drawings (Yosys netlist to SVG)
@@ -302,7 +354,7 @@ Makefile, hdl.cmd, hdl.ps1   targets / launchers (hdl.cmd works in any terminal)
 ## Limits
 
 - **No mixed-language simulation.** SV and VHDL simulate separately. For mixed designs, use a vendor simulator (AMD Vivado xsim, or Questa-Intel FPGA Starter).
-- **Partial SV support.** Icarus doesn't support concurrent SVA, so assertions (in `tb_counter.sv` and `sync_fifo.sv`) are skipped under `__ICARUS__`. Verilator checks them in `sim-sv-verilator` and lints them in every module. Yosys's open-source parser doesn't accept concurrent SVA either, so they're also wrapped in `` `ifndef SYNTHESIS ``. Icarus also rejects `?:` between enum values, so the FSMs use `if`/`else` there, and it can't run UVM: the SystemVerilog UVM examples use Verilator.
+- **Partial SV support.** Icarus doesn't support concurrent SVA, so assertions (in `tb_counter.sv` and `sync_fifo.sv`) are skipped under `__ICARUS__`. Verilator checks them in `sim-sv-verilator` and lints them in every module. Yosys's open-source parser doesn't accept concurrent SVA either, so they're also wrapped in `` `ifndef SYNTHESIS `` (the formal rules use a style it does read; see [Formal verification](#formal-verification)). Icarus also rejects `?:` between enum values, so the FSMs use `if`/`else` there, and it can't run UVM: the SystemVerilog UVM examples use Verilator.
 - **cocotb runs on Icarus and GHDL only.** cocotb 2.1 doesn't build its Verilator library on Windows, so Verilator runs only the native `tb_counter` testbench, the SystemVerilog UVM examples and the coverage replay. The FIFO's SVA assertions therefore run only in its UVM test (`hdl uvm MODS=sync_fifo`). The cocotb FIFO test checks the same rules (count never exceeds DEPTH, full and empty are never both high) through its model.
 - **No NVC or Surfer.** They aren't in MSYS2 or winget. You can install them from their own release pages.
 

@@ -204,3 +204,13 @@ kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--line); 
 .cov-report .dim { color: var(--dim); font-weight: normal; font-size: 12px; }
 .cov-warn { margin-top: 8px; color: var(--warn); }
 .cov-actions { margin-top: 10px; display: flex; gap: 10px; align-items: center; }
+
+/* formal verification */
+.f-list { list-style: none; padding-left: 4px !important; }
+.f-list li { margin: 3px 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.f-ok { color: var(--ok); font-weight: 700; } .f-bad { color: var(--bad); font-weight: 600; } .f-warn { color: var(--warn); font-weight: 600; }
+/* top bar: keep every button on one line; the module description gives way first */
+.topbar button { white-space: nowrap; }
+.actions, .right { flex: none; }
+.module-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1360px) { .actions { gap: 4px; } .actions button { padding: 6px 9px; } .topbar { gap: 10px; } }

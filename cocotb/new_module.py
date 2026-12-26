@@ -50,6 +50,23 @@ module {name} #(
 
   assign q = q_q;
 
+`ifdef FORMAL
+  // Rules for formal verification: press Prove, or run hdl formal MOD={name}. Update them when
+  // you change the design. Simulators and synthesis never see this block.
+  // FORMAL_PARAMS: WIDTH=4
+  logic f_past_valid = 1'b0;          // 0 in the first cycle, so $past() is only used once it has a value
+  always @(posedge clk) f_past_valid <= 1'b1;
+  initial assume (!rst_n);            // start in reset; after that, reset may come at any time
+
+  always @(posedge clk) begin
+    if (f_past_valid && rst_n && $past(rst_n)) begin
+      a_load: assert (!$past(en) || q == $past(d));   // with en high, q takes d
+      a_hold: assert ($past(en) || q == $past(q));    // with en low, q keeps its value
+    end
+    c_all_ones: cover (rst_n && q == '1);            // goal: show inputs that make q all ones
+  end
+`endif
+
 endmodule
 """
 

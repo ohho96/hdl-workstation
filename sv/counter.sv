@@ -40,4 +40,26 @@ module counter #(
   assign count = count_q;
   assign wrap  = wrap_q;
 
+`ifdef FORMAL
+  // Rules for formal verification: hdl formal MOD=counter (README, "Formal verification").
+  // Simulators and synthesis never see this block.
+  // FORMAL_PARAMS: WIDTH=3
+  // FORMAL_DEPTH: 12
+  logic f_past_valid = 1'b0;          // 0 in the first cycle, so $past() is only used once it has a value
+  always @(posedge clk) f_past_valid <= 1'b1;
+  initial assume (!rst_n);            // start in reset; after that, reset may come at any time
+
+  always @(posedge clk) begin
+    if (f_past_valid && rst_n && $past(rst_n)) begin
+      // With en low, the count holds; with en high, it goes up by exactly one.
+      a_hold: assert ($past(en) || count == $past(count));
+      a_step: assert (!$past(en) || count == $past(count) + ONE);
+      // wrap pulses exactly in the cycle after the count rolled over from all-ones.
+      a_wrap: assert (wrap == ($past(en) && $past(count) == '1));
+    end
+    // Goal: show inputs that make the counter wrap.
+    c_wrap: cover (rst_n && wrap);
+  end
+`endif
+
 endmodule
