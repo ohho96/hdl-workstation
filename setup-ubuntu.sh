@@ -25,6 +25,12 @@ fi
 
 step "HDL tools (apt; skips ones already installed)"
 PKGS=(verilator iverilog ghdl yosys gtkwave z3 python3 python3-venv python3-pip make g++)
+# Keep a Verilator built from source (e.g. in /usr/local): apt's copy would be a second, older one.
+VL_PATH=$(command -v verilator || true)
+if [[ -n "$VL_PATH" ]] && ! dpkg -s verilator >/dev/null 2>&1; then
+  echo "  using your own Verilator: $VL_PATH"
+  PKGS=("${PKGS[@]:1}")   # verilator is first in the list
+fi
 MISSING=()
 for p in "${PKGS[@]}"; do dpkg -s "$p" >/dev/null 2>&1 || MISSING+=("$p"); done
 if [[ ${#MISSING[@]} -gt 0 || "${1:-}" == "--update" ]]; then
