@@ -25,6 +25,8 @@ fi
 
 step "HDL tools (apt; skips ones already installed)"
 PKGS=(verilator iverilog ghdl yosys gtkwave z3 python3 python3-venv python3-pip make g++)
+# ghwdump (reads VHDL waveforms for the viewer and for coverage) is a separate package on newer releases.
+if apt-cache show ghdl-tools >/dev/null 2>&1; then PKGS+=(ghdl-tools); fi
 # Keep a Verilator built from source (e.g. in /usr/local): apt's copy would be a second, older one.
 VL_PATH=$(command -v verilator || true)
 if [[ -n "$VL_PATH" ]] && ! dpkg -s verilator >/dev/null 2>&1; then
